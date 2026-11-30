@@ -7,9 +7,11 @@ import { reservationNights, toReservationDateInput } from "@/lib/reservation-dat
 import { segmentChargeStatus } from "@/lib/finance";
 import { downloadReservationReceipt } from "@/lib/reservation-receipt";
 import { PaymentReceiptButton } from "@/components/payment-receipt-button";
+import { StayTimeDialog } from "@/components/stay-time-editor";
 
 interface ReservationViewProps {
   reservation: Reservation;
+  propertyId: number;
   propertyName?: string;
   relatedReservations?: Reservation[];
 }
@@ -42,8 +44,9 @@ function movementDateLabel(value: string): string {
   return new Date(value).toLocaleString("es-BO", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
-export function ReservationView({ reservation, propertyName, relatedReservations = [] }: ReservationViewProps) {
+export function ReservationView({ reservation, propertyId, propertyName, relatedReservations = [] }: ReservationViewProps) {
   const [downloadingReceipt, setDownloadingReceipt] = useState(false);
+  const [timeReservationId, setTimeReservationId] = useState<number | null>(null);
   const rootId = reservation.extensionOfId || reservation.id;
   const family = relatedReservations
     .filter((item) => item.id === rootId || item.extensionOfId === rootId)
@@ -90,13 +93,17 @@ export function ReservationView({ reservation, propertyName, relatedReservations
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" disabled={downloadingReceipt} onClick={downloadReceipt} className="rounded-lg border border-[var(--brand-orange)] px-3 py-2 text-xs font-semibold text-[var(--brand-orange)] hover:bg-[var(--brand-orange-soft)] disabled:opacity-50">{downloadingReceipt ? "Generando…" : "Descargar comprobante"}</button>
           <PaymentReceiptButton guestName={root.name} propertyName={propertyName || "Departamento"} checkIn={toReservationDateInput(checkIn)} checkOut={toReservationDateInput(checkOut)} amount={receiptTotal} currency={root.priceCurrency || "BOB"} />
+          <button type="button" onClick={() => setTimeReservationId(reservation.id)}
+            className="min-h-11 rounded-lg border border-[var(--line-2)] px-3 text-xs font-semibold hover:bg-[var(--bg-3)]">Modificar horarios</button>
           <span className="rounded-full bg-emerald-500/12 px-3 py-1 text-xs font-semibold text-emerald-500">Reserva confirmada</span>
         </div>
       </div>
 
+      {timeReservationId && <StayTimeDialog target={{ propertyId, reservationId: timeReservationId }}
+        propertyName={propertyName} onClose={() => setTimeReservationId(null)} />}
       <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Summary label="Ingreso" value={`${dateLabel(checkIn)} · 14:00`} />
-        <Summary label="Salida final" value={`${dateLabel(checkOut)} · 11:00`} />
+        <Summary label="Ingreso" value={dateLabel(checkIn)} />
+        <Summary label="Salida final" value={dateLabel(checkOut)} />
         <Summary label="Estadía total" value={`${reservationNights(checkIn, checkOut)} noches`} />
         <Summary label="Departamento físico" value={propertyName || "—"} />
       </section>
@@ -112,6 +119,8 @@ export function ReservationView({ reservation, propertyName, relatedReservations
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2"><span className="font-semibold text-[var(--ink)]">{index === 0 ? "Reserva inicial" : `Extensión ${index}`}</span><span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${CHANNEL_STYLES[segment.platform] || "bg-[var(--bg-3)] text-[var(--ink-3)]"}`}>{CHANNELS[segment.platform] || segment.platform}</span></div>
                 <p className="mt-1 text-xs text-[var(--ink-3)]">{dateLabel(segment.checkIn)} → {dateLabel(segment.checkOut)} · {reservationNights(segment.checkIn, segment.checkOut)} {reservationNights(segment.checkIn, segment.checkOut) === 1 ? "noche" : "noches"}</p>
+                {segments.length > 1 && <button type="button" onClick={() => setTimeReservationId(segment.id)}
+                  className="min-h-11 text-xs font-semibold underline underline-offset-4">Modificar horarios de este tramo</button>}
               </div>
               <div className="text-right"><div className="font-semibold tabular-nums text-[var(--ink)]">{money(segment.totalPrice, segment.priceCurrency || "BOB")}</div>{(() => { const totals = segmentTotals(segment); const pending = totals.balance.BOB < -0.005 || totals.balance.USD < -0.005; const excess = totals.balance.BOB > 0.005 || totals.balance.USD > 0.005; return <div className={`mt-0.5 text-[10px] font-semibold ${pending ? "text-amber-400" : "text-emerald-500"}`}>{pending ? <>{totals.balance.BOB < 0 && `- ${money(Math.abs(totals.balance.BOB))} `}{totals.balance.USD < 0 && `- ${money(Math.abs(totals.balance.USD), "USD")}`}</> : excess ? <>{totals.balance.BOB > 0 && `+ ${money(totals.balance.BOB)} `}{totals.balance.USD > 0 && `+ ${money(totals.balance.USD, "USD")}`}</> : totals.manuallySettled ? "Saldado manualmente" : "Saldado"}</div>; })()}</div>
               {segment.note && <div className="rounded-lg bg-[var(--bg-3)] px-3 py-2 text-xs text-[var(--ink-2)] sm:col-span-2"><span className="font-semibold">Nota:</span> {segment.note}</div>}

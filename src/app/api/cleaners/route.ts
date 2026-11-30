@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
+import { rentHomeOwner } from "@/lib/renthome";
+import { parseCleaningPersonName } from "@/lib/cleaning-person-name";
 
 export const dynamic = "force-dynamic";
 
@@ -89,11 +91,17 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "name too long" }, { status: 400 });
     }
     const phone = phoneRaw.length > 0 ? phoneRaw.slice(0, 32) : null;
+    const rentHomeRoster = session.userId === rentHomeOwner();
+    const normalized = rentHomeRoster ? parseCleaningPersonName(name) : null;
+    if (rentHomeRoster && !normalized) {
+      return NextResponse.json({ error: "Escribe un nombre de al menos dos palabras, usando letras." }, { status: 400 });
+    }
 
     const cleaner = await prisma.cleaner.create({
       data: {
         ownerUserId: session.userId,
         name,
+        ...normalized,
         phone,
       },
       select: { id: true, name: true, phone: true, createdAt: true },
@@ -101,6 +109,9 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json(cleaner, { status: 201 });
   } catch (err) {
+    if ((err as { code?: string }).code === "P2002") {
+      return NextResponse.json({ error: "Esa persona ya figura en el equipo." }, { status: 409 });
+    }
     console.error("Route error:", err);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }

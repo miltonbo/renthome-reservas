@@ -1,13 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
+import { rentHomeOwner } from "@/lib/renthome";
+import { parseCleaningPersonName } from "@/lib/cleaning-person-name";
 
 export const dynamic = "force-dynamic";
 
 async function loadOwned(id: number, userId: number) {
   const cleaner = await prisma.cleaner.findUnique({
     where: { id },
-    select: { id: true, ownerUserId: true },
+    select: { id: true, ownerUserId: true, name: true },
   });
   if (!cleaner || cleaner.ownerUserId !== userId) return null;
   return cleaner;
@@ -36,7 +38,7 @@ export async function PATCH(
     }
 
     const body = await request.json();
-    const data: { name?: string; phone?: string | null } = {};
+    const data: { name?: string; phone?: string | null; normalizedName?: string } = {};
     if (typeof body?.name === "string") {
       const name = body.name.trim();
       if (!name) {
@@ -46,6 +48,11 @@ export async function PATCH(
         return NextResponse.json({ error: "name too long" }, { status: 400 });
       }
       data.name = name;
+      if (session.userId === rentHomeOwner() && name !== owned.name) {
+        const normalized = parseCleaningPersonName(name);
+        if (!normalized) return NextResponse.json({ error: "Escribe un nombre de al menos dos palabras, usando letras." }, { status: 400 });
+        Object.assign(data, normalized);
+      }
     }
     if (body?.phone !== undefined) {
       if (body.phone === null) {
@@ -68,6 +75,9 @@ export async function PATCH(
 
     return NextResponse.json(updated);
   } catch (err) {
+    if ((err as { code?: string }).code === "P2002") {
+      return NextResponse.json({ error: "Esa persona ya figura en el equipo." }, { status: 409 });
+    }
     console.error("Route error:", err);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
@@ -98,6 +108,9 @@ export async function DELETE(
     await prisma.cleaner.delete({ where: { id: numId } });
     return NextResponse.json({ ok: true });
   } catch (err) {
+    if ((err as { code?: string }).code === "P2003") {
+      return NextResponse.json({ error: "Esta persona figura en el historial de limpiezas y no se puede eliminar." }, { status: 409 });
+    }
     console.error("Route error:", err);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }

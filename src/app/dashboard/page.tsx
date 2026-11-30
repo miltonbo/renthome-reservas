@@ -420,7 +420,8 @@ function AppContent({
     // check only handles the global case so the Cleaning tab never
     // bounces the user into a forced-property selection.
     if (activeView === "cleaning" && !selectedProperty) {
-      return <><RentHomeTurnoverBoard /><GlobalCleaningView properties={operationalProperties} /></>;
+      if (isSuperAdmin) return <RentHomeTurnoverBoard administrator fallback={<GlobalCleaningView properties={operationalProperties} />} />;
+      return <GlobalCleaningView properties={operationalProperties} />;
     }
 
     // Property views
@@ -476,6 +477,7 @@ function AppContent({
               <ReservationView
                 key={selectedReservation.id}
                 reservation={selectedReservation}
+                propertyId={selectedProperty.id}
                 propertyName={selectedProperty.name}
                 relatedReservations={selectedProperty.reservations}
               />
@@ -573,7 +575,7 @@ export default function DashboardPage() {
           user.role === "cleaning_supervisor" ? (
             <main className="editorial min-h-screen bg-[var(--bg)] px-3 py-5 text-[var(--ink)] sm:px-6">
               <div className="mx-auto max-w-3xl">
-                <RentHomeTurnoverBoard supervisor />
+                <RentHomeTurnoverBoard />
                 <button type="button" className="min-h-11 px-2 text-sm underline underline-offset-4" onClick={async () => {
                   await fetch("/api/auth/logout", { method: "POST" });
                   window.location.assign("/login");

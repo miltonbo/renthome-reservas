@@ -2,10 +2,13 @@
 
 import { useState, useEffect, useCallback, useMemo } from "react";
 import Link from "next/link";
+import { ChevronDown } from "lucide-react";
 import { DateSlider } from "@/components/date-slider";
 import { CleaningSchedule, type CleanerAssignmentInfo } from "@/components/cleaning-schedule";
 import { DashboardOnboarding } from "@/components/dashboard-onboarding";
 import { MasterCalendar, type MasterCalendarStay } from "@/components/master-calendar";
+import { StayTimeDialog, type StayTimeTarget } from "@/components/stay-time-editor";
+import { CalendarCheckoutButton } from "@/components/calendar-checkout-button";
 import { BookingAlertsPanel, type BookingAlert } from "@/components/booking-alerts-panel";
 import { RentHomeStaffPanel } from "@/components/renthome-staff-panel";
 import { ReservationFormDialog, ReservationFormTotal, reservationFieldControl, reservationFieldLabel } from "@/components/reservation-form-dialog";
@@ -720,6 +723,7 @@ export function Dashboard({
   const [inspectedReservationId, setInspectedReservationId] = useState<number | null>(null);
   const [downloadingReceiptId, setDownloadingReceiptId] = useState<number | null>(null);
   const [inspectedImportedStay, setInspectedImportedStay] = useState<{ propertyId: number; stay: MasterCalendarStay } | null>(null);
+  const [timeEditor, setTimeEditor] = useState<StayTimeTarget | null>(null);
   const [movementAmount, setMovementAmount] = useState("");
   const [movementType, setMovementType] = useState<"lodging" | "additional">("lodging");
   const [movementMethod, setMovementMethod] = useState("qr");
@@ -1318,6 +1322,13 @@ export function Dashboard({
     onSelectProperty(propertyId);
     setTimeout(() => onSelectReservation(reservationId), 50);
   };
+
+  function openTimeEditor(target: StayTimeTarget) {
+    setInspectedReservationId(null);
+    setInspectedImportedStay(null);
+    setShowCancelForm(false);
+    setTimeEditor(target);
+  }
 
   const inspectedContext = useMemo(() => {
     if (!inspectedReservationId) return null;
@@ -1971,6 +1982,10 @@ export function Dashboard({
             setAirbnbGuestName(""); setAirbnbAmount(""); setMovementError("");
             setInspectedImportedStay({ propertyId, stay });
           }}
+          onOpenStayTimes={(propertyId, stay) => {
+            if (stay.reservationId) openTimeEditor({ propertyId, reservationId: stay.reservationId });
+            else if (stay.uid) openTimeEditor({ propertyId, platform: stay.platform, uid: stay.uid });
+          }}
           onCreateReservation={openReservationFormForProperty}
           bookingPendingCount={todayBookingPendingCount}
         />
@@ -2354,11 +2369,11 @@ export function Dashboard({
       )}
 
       {inspectedContext && (
-        <div onMouseDown={(event) => { if (event.target === event.currentTarget) setInspectedReservationId(null); }} className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4" role="dialog" aria-modal="true" aria-label="Detalle de reserva">
-          <div className="max-h-[calc(100vh-2rem)] w-full max-w-lg overflow-y-auto rounded-2xl border border-[var(--line)] bg-[var(--bg)] p-5 shadow-2xl">
-            <div className="flex items-start justify-between gap-4">
+        <div onMouseDown={(event) => { if (event.target === event.currentTarget) setInspectedReservationId(null); }} className="fixed inset-0 z-50 flex items-stretch justify-center bg-black/55 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label="Detalle de reserva">
+          <div className="h-dvh w-full overflow-y-auto overscroll-contain bg-[var(--bg)] p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:h-auto sm:max-h-[calc(100dvh-2rem)] sm:max-w-lg sm:rounded-2xl sm:border sm:border-[var(--line)] sm:p-5">
+            <div className="sticky top-0 z-10 -mx-4 -mt-4 flex items-start justify-between gap-4 border-b border-[var(--line)] bg-[var(--bg)] px-4 py-3 sm:static sm:m-0 sm:border-0 sm:p-0">
               <div><h2 className="text-lg font-semibold text-[var(--ink)]">{inspectedContext.root.name}</h2><p className="text-xs text-[var(--ink-4)]">{inspectedContext.property.name}</p></div>
-              <button type="button" onClick={() => setInspectedReservationId(null)} className="rounded-lg border border-[var(--line-2)] px-3 py-1.5 text-xs font-semibold text-[var(--ink-2)] hover:bg-[var(--bg-3)] hover:text-[var(--ink)]">Cerrar</button>
+              <button type="button" onClick={() => setInspectedReservationId(null)} className="min-h-11 shrink-0 rounded-lg border border-[var(--line-2)] px-3 text-xs font-semibold text-[var(--ink-2)] hover:bg-[var(--bg-3)] hover:text-[var(--ink)]">Cerrar</button>
             </div>
             <div className="mt-5 grid grid-cols-2 gap-3 text-sm">
               <div><div className="text-xs text-[var(--ink-4)]">Canal</div><div className="font-medium">{platformDisplayName(inspectedContext.selected.platform)}</div></div>
@@ -2372,6 +2387,13 @@ export function Dashboard({
                   <div><div className="text-xs text-[var(--ink-4)]">Noches</div><div className="font-semibold text-[var(--ink)]">{inspectedContext.selectedNights}</div></div>
                 </div>
               </section>
+
+              <div className="col-span-2 flex flex-wrap items-center gap-2">
+                <button type="button" aria-haspopup="dialog" onClick={() => openTimeEditor({ propertyId: inspectedContext.property.id, reservationId: inspectedContext.selected.id })}
+                  className="min-h-11 rounded-lg border border-[var(--line-2)] px-3 text-sm font-semibold hover:bg-[var(--bg-3)]">Modificar horarios</button>
+                <CalendarCheckoutButton key={inspectedContext.selected.id} propertyId={inspectedContext.property.id}
+                  date={reservationDateKey(inspectedContext.selected.checkOut)} stay={{ reservationId: inspectedContext.selected.id }} />
+              </div>
 
               <section className="col-span-2 rounded-xl border border-[var(--line)] bg-[var(--bg)] p-3" aria-labelledby="reservation-amounts-heading">
                 <h3 id="reservation-amounts-heading" className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-[var(--ink-4)]">Importes de la reserva</h3>
@@ -2395,8 +2417,12 @@ export function Dashboard({
               <div className="mb-2 text-xs font-semibold text-[var(--ink-2)]">Dinero recibido</div>
               <div className="space-y-2">{inspectedContext.selected.moneyMovements!.filter((movement) => movement.type !== "parking").map((movement) => <div key={movement.id} className="flex items-start justify-between gap-3 text-xs"><div><span className={`font-medium ${movement.amountMinor < 0 ? "text-red-400" : "text-[var(--ink)]"}`}>{movement.currency === "USD" ? "USD" : "Bs"} {(movement.amountMinor / 100).toLocaleString("es-BO", { maximumFractionDigits: 2 })}</span><span className="ml-2 rounded bg-[var(--bg-3)] px-1.5 py-0.5 font-medium text-[var(--ink-2)]">{MOVEMENT_TYPE_LABELS[movement.type] || movement.type}</span><span className="ml-2 text-[var(--ink-4)]">{movement.paymentMethod === "cash" ? "Efectivo" : movement.paymentMethod === "transfer" ? "Transferencia" : movement.paymentMethod === "qpos" ? "QPos" : movement.paymentMethod.toUpperCase()}</span>{movement.note && <p className="mt-0.5 text-[var(--ink-3)]">{movement.note}</p>}</div><div className="flex shrink-0 items-center gap-2"><span className="capitalize text-[var(--ink-4)]">{movement.receivedBy || "Distribución Airbnb"}</span><button type="button" disabled={deletingMovementId != null} onClick={() => deleteMoneyMovement(movement.id)} className="flex h-5 w-5 items-center justify-center rounded-full text-[var(--ink-4)] hover:bg-red-500/15 hover:text-red-400 disabled:opacity-40" aria-label={`Eliminar ingreso de ${movement.currency === "USD" ? "USD" : "Bs"} ${Math.abs(movement.amountMinor / 100)}`} title="Eliminar este registro">×</button></div></div>)}</div>
             </div>}
-            <div className="mt-4 rounded-xl border border-[var(--line)] p-3">
-              <div className="text-xs font-semibold text-[var(--ink-2)]">Registrar dinero recibido</div>
+            <details key={inspectedContext.selected.id} className="group mt-4 rounded-xl border border-[var(--line)]">
+              <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 rounded-xl px-3 text-sm font-semibold text-[var(--ink)] hover:bg-[var(--bg-3)] [&::-webkit-details-marker]:hidden">
+                Registrar dinero recibido
+                <ChevronDown size={17} aria-hidden="true" className="shrink-0 group-open:rotate-180" />
+              </summary>
+              <div className="border-t border-[var(--line-2)] px-3 pb-3">
               <div className="mt-2 grid grid-cols-2 gap-2">
                 <select aria-label="Concepto del pago" disabled={movementMethod === "airbnb"} value={movementType} onChange={(e) => setMovementType(e.target.value as typeof movementType)} className="col-span-2 h-9 rounded-lg border border-[var(--line-2)] bg-[var(--bg-2)] px-2 text-xs disabled:opacity-70"><option value="lodging">Hospedaje</option><option value="additional">Ingreso adicional</option></select>
                 <select aria-label="Método de pago" value={movementMethod} onChange={(e) => selectMovementMethod(e.target.value)} className="h-9 rounded-lg border border-[var(--line-2)] bg-[var(--bg-2)] px-2 text-xs"><option value="qr">QR</option><option value="cash">Efectivo</option>{inspectedContext.selected.platform === "airbnb" && <option value="airbnb">Airbnb</option>}<option value="takenos">Takenos</option><option value="qpos">QPos</option><option value="binance">Binance</option><option value="transfer">Transferencia</option><option value="sepa">SEPA</option></select>
@@ -2406,7 +2432,8 @@ export function Dashboard({
               </div>
               {movementError && <p className="mt-2 text-xs text-red-400">{movementError}</p>}
               <button type="button" disabled={savingMovement || !movementAmount || (movementType === "additional" && !movementNote.trim())} onClick={() => saveAdditionalIncome(inspectedContext.selected.id)} className="mt-2 w-full rounded-lg bg-[var(--brand-orange)] px-3 py-2 text-xs font-semibold text-white disabled:opacity-45">{savingMovement ? "Registrando…" : "Registrar ingreso"}</button>
-            </div>
+              </div>
+            </details>
             <div className="mt-5 flex flex-wrap justify-end gap-2">
               <button type="button" disabled={downloadingReceiptId === inspectedContext.selected.id} onClick={downloadInspectedReceipt} className="rounded-lg border border-[var(--brand-orange)] px-3 py-2 text-sm font-semibold text-[var(--brand-orange)] hover:bg-[var(--brand-orange-soft)] disabled:opacity-50">{downloadingReceiptId === inspectedContext.selected.id ? "Generando…" : "Descargar comprobante"}</button>
               <PaymentReceiptButton
@@ -2418,7 +2445,10 @@ export function Dashboard({
                 currency={inspectedContext.selected.priceCurrency || "BOB"}
                 buttonClassName="rounded-lg border border-[var(--brand-orange)] px-3 py-2 text-sm font-semibold text-[var(--brand-orange)] hover:bg-[var(--brand-orange-soft)]"
               />
-              <button type="button" onClick={() => handleRowClick(inspectedContext.property.id, inspectedContext.selected.id)} className="rounded-lg border border-[var(--line-2)] px-3 py-2 text-sm">Ver detalle</button>
+              <button type="button" onClick={() => {
+                setInspectedReservationId(null);
+                onSelectReservation(inspectedContext.selected.id);
+              }} className="rounded-lg border border-[var(--line-2)] px-3 py-2 text-sm">Ver detalle</button>
               <button type="button" onClick={openEditForm} className="rounded-lg border border-[var(--line-2)] px-3 py-2 text-sm font-medium">Modificar</button>
               <button type="button" onClick={() => { setCancellationReason(""); setCancellationError(""); setShowCancelForm(true); }} className="rounded-lg border border-red-500/40 px-3 py-2 text-sm font-medium text-red-400">Cancelar reserva</button>
               <button type="button" onClick={openExtensionForm} className="rounded-lg bg-[var(--brand-orange)] px-3 py-2 text-sm font-semibold text-white">Extender estadía</button>
@@ -2435,20 +2465,26 @@ export function Dashboard({
         const isManualBlock = stay.platform === "deptosbo-block";
         const nights = Math.max(0, Math.round((stay.end.getTime() - stay.start.getTime()) / 86_400_000));
         return (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4" role="dialog" aria-modal="true" aria-label="Detalle de reserva importada">
-            <div className="max-h-[calc(100vh-2rem)] w-full max-w-md overflow-y-auto rounded-2xl border border-[var(--line)] bg-[var(--bg)] p-5 shadow-2xl">
-              <div className="flex items-start justify-between gap-4">
+          <div className="fixed inset-0 z-50 flex items-stretch justify-center bg-black/55 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label="Detalle de reserva importada">
+            <div className="h-dvh w-full overflow-y-auto overscroll-contain bg-[var(--bg)] p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:h-auto sm:max-h-[calc(100dvh-2rem)] sm:max-w-md sm:rounded-2xl sm:border sm:border-[var(--line)] sm:p-5">
+              <div className="sticky top-0 z-10 -mx-4 -mt-4 flex items-start justify-between gap-4 border-b border-[var(--line)] bg-[var(--bg)] px-4 py-3 sm:static sm:m-0 sm:border-0 sm:p-0">
                 <div><h2 className="text-lg font-semibold text-[var(--ink)]">{isBlock ? "No disponible" : stay.name}</h2><p className="text-xs text-[var(--ink-4)]">{property?.name}</p></div>
-                <button type="button" onClick={() => setInspectedImportedStay(null)} aria-label="Cerrar" className="p-1.5 text-[var(--ink-4)]">✕</button>
+                <button type="button" onClick={() => setInspectedImportedStay(null)} className="min-h-11 shrink-0 rounded-lg border border-[var(--line-2)] px-3 text-xs font-semibold text-[var(--ink-2)] hover:bg-[var(--bg-3)] hover:text-[var(--ink)]">Cerrar</button>
               </div>
               <dl className="mt-5 grid grid-cols-2 gap-4 text-sm">
                 <div><dt className="text-xs text-[var(--ink-4)]">Estado</dt><dd className="mt-1 font-medium">{isManualBlock ? "Bloqueado manualmente" : isBlock ? "Bloqueado por el canal" : "Reserva confirmada"}</dd></div>
                 <div><dt className="text-xs text-[var(--ink-4)]">Canal</dt><dd className="mt-1 font-medium">{isManualBlock ? "DeptosBO" : platformDisplayName(stay.platform.replace(/-block$/, ""))}</dd></div>
-                <div><dt className="text-xs text-[var(--ink-4)]">Ingreso</dt><dd className="mt-1 font-medium">{stay.start.toLocaleDateString("es-BO")} · 14:00</dd></div>
-                <div><dt className="text-xs text-[var(--ink-4)]">Salida</dt><dd className="mt-1 font-medium">{stay.end.toLocaleDateString("es-BO")} · 11:00</dd></div>
+                <div><dt className="text-xs text-[var(--ink-4)]">Ingreso</dt><dd className="mt-1 font-medium">{stay.start.toLocaleDateString("es-BO")}</dd></div>
+                <div><dt className="text-xs text-[var(--ink-4)]">Salida</dt><dd className="mt-1 font-medium">{stay.end.toLocaleDateString("es-BO")}</dd></div>
                 <div className="col-span-2"><dt className="text-xs text-[var(--ink-4)]">Duración</dt><dd className="mt-1 font-medium">{nights} {nights === 1 ? "noche" : "noches"}</dd></div>
                 {isManualBlock && <div className="col-span-2"><dt className="text-xs text-[var(--ink-4)]">Motivo</dt><dd className="mt-1 whitespace-pre-wrap rounded-lg bg-[var(--bg-2)] p-3 font-medium text-[var(--ink-2)]">{stay.blockReason || "Sin motivo especificado"}</dd></div>}
               </dl>
+              {!isBlock && stay.uid && <div className="mt-4 flex flex-wrap items-center gap-2">
+                <button type="button" aria-haspopup="dialog" onClick={() => openTimeEditor({ propertyId: inspectedImportedStay.propertyId, platform: stay.platform, uid: stay.uid! })}
+                  className="min-h-11 rounded-lg border border-[var(--line-2)] px-3 text-sm font-semibold hover:bg-[var(--bg-3)]">Modificar horarios</button>
+                <CalendarCheckoutButton key={stay.uid} propertyId={inspectedImportedStay.propertyId} date={toLocalDateStr(stay.end)}
+                  stay={{ platform: stay.platform, uid: stay.uid }} />
+              </div>}
               {!isManualBlock && <p className="mt-5 rounded-lg bg-[var(--bg-2)] p-3 text-xs text-[var(--ink-3)]">La información importada por iCal no incluye datos personales, precios ni detalles del huésped.</p>}
               {!isBlock && stay.platform === "airbnb" && <div className="mt-4 rounded-xl border border-[var(--brand-orange)]/30 bg-[var(--brand-orange-soft)] p-3">
                 <div className="text-sm font-semibold text-[var(--ink)]">Completar datos de Airbnb</div>
@@ -2465,6 +2501,9 @@ export function Dashboard({
           </div>
         );
       })()}
+
+      {timeEditor && <StayTimeDialog target={timeEditor} propertyName={properties.find((item) => item.id === timeEditor.propertyId)?.name}
+        onClose={() => setTimeEditor(null)} />}
 
       {inspectedContext && showCancelForm && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/65 p-4" role="dialog" aria-modal="true" aria-label="Cancelar reserva">

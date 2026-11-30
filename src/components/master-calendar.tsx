@@ -1,5 +1,7 @@
 "use client";
 
+import { stayChannelColors } from "@/lib/channel-colors";
+
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { calculateCalendarStayQuote, type StayQuoteConfig } from "@/lib/pricing-stay-quote";
@@ -32,6 +34,7 @@ interface MasterCalendarProps {
   onOpenProperty: (propertyId: number) => void;
   onOpenReservation: (propertyId: number, reservationId: number) => void;
   onOpenImportedStay: (propertyId: number, stay: MasterCalendarStay) => void;
+  onOpenStayTimes: (propertyId: number, stay: MasterCalendarStay) => void;
   onCreateReservation: (propertyId: number) => void;
   bookingPendingCount?: number;
 }
@@ -70,12 +73,12 @@ const CHECKIN_OFFSET_PX = DAY_WIDTH * 0.38;
 const VISIBLE_DAYS = 42;
 
 const PLATFORM_COLORS: Record<string, { background: string; foreground: string }> = {
-  airbnb: { background: "#ff385c", foreground: "#ffffff" },
+  airbnb: { background: stayChannelColors.airbnb, foreground: "#ffffff" },
   "airbnb-block": { background: "transparent", foreground: "#64748b" },
   "deptosbo-block": { background: "transparent", foreground: "#64748b" },
-  booking: { background: "#1769aa", foreground: "#ffffff" },
-  direct: { background: "#159a73", foreground: "#ffffff" },
-  vrbo: { background: "#5b4bc4", foreground: "#ffffff" },
+  booking: { background: stayChannelColors.booking, foreground: "#ffffff" },
+  direct: { background: stayChannelColors.direct, foreground: "#ffffff" },
+  vrbo: { background: stayChannelColors.vrbo, foreground: "#ffffff" },
 };
 
 function platformLabel(platform: string): string {
@@ -241,6 +244,7 @@ export function MasterCalendar({
   onOpenProperty,
   onOpenReservation,
   onOpenImportedStay,
+  onOpenStayTimes,
   onCreateReservation,
   bookingPendingCount = 0,
 }: MasterCalendarProps) {
@@ -253,6 +257,8 @@ export function MasterCalendar({
   const dragSelectionRef = useRef<{ propertyId: number; anchor: string } | null>(null);
   const mouseMovedRef = useRef(false);
   const lastPointerTypeRef = useRef<string | null>(null);
+  const stayPress = useRef<{ pointerId: number; startedAt: number; x: number; y: number } | null>(null);
+  const suppressStayTap = useRef(false);
   const windowEnd = useMemo(() => addDays(windowStart, VISIBLE_DAYS), [windowStart]);
   const days = useMemo(
     () => Array.from({ length: VISIBLE_DAYS }, (_, index) => addDays(windowStart, index)),
@@ -424,8 +430,11 @@ export function MasterCalendar({
           </div>
           <p className="mt-0.5 hidden text-xs text-[var(--ink-4)] sm:block">
             Arrastra sobre noches libres para cotizar; en celular toca la primera y la última noche
+            <span>. Mantén pulsada una reserva para editar sus horarios.</span>
           </p>
-          <p className="mt-0.5 text-[10px] text-[var(--ink-4)] sm:hidden">Toca noches libres para cotizar</p>
+          <p className="mt-0.5 text-[10px] text-[var(--ink-3)] sm:hidden">
+            Toca noches libres para cotizar. Mantén pulsada una reserva para editar sus horarios.
+          </p>
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
@@ -616,6 +625,7 @@ export function MasterCalendar({
 
                     {visibleStays.map((stay, stayIndex) => {
                       const isAvailabilityBlock = stay.platform.endsWith("-block");
+                      const canEditTimes = !isAvailabilityBlock && Boolean(stay.reservationId || stay.uid);
                       const clippedStart = stay.start < windowStart ? windowStart : stay.start;
                       const clippedEnd = stay.end > windowEnd ? windowEnd : stay.end;
                       const left = dayDiff(clippedStart, windowStart) * DAY_WIDTH +
@@ -628,9 +638,36 @@ export function MasterCalendar({
                         <button
                           key={`${stay.reservationId ?? stay.name}-${stay.start.toISOString()}-${stayIndex}`}
                           type="button"
-                          onClick={() => stay.reservationId
-                            ? onOpenReservation(property.id, stay.reservationId)
-                            : onOpenImportedStay(property.id, stay)}
+                          onPointerDown={(event) => {
+                            suppressStayTap.current = false;
+                            stayPress.current = canEditTimes && event.isPrimary && event.pointerType === "touch"
+                              ? { pointerId: event.pointerId, startedAt: performance.now(), x: event.clientX, y: event.clientY } : null;
+                          }}
+                          onPointerMove={(event) => {
+                            const press = stayPress.current;
+                            if (press?.pointerId === event.pointerId && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 12) {
+                              stayPress.current = null;
+                              suppressStayTap.current = true;
+                            }
+                          }}
+                          onPointerCancel={() => { stayPress.current = null; }}
+                          onContextMenu={(event) => { if (stayPress.current) event.preventDefault(); }}
+                          onPointerUp={(event) => {
+                            const press = stayPress.current;
+                            stayPress.current = null;
+                            if (press?.pointerId === event.pointerId && performance.now() - press.startedAt >= 500) {
+                              suppressStayTap.current = true;
+                              onOpenStayTimes(property.id, stay);
+                            }
+                          }}
+                          onClick={(event) => {
+                            if (suppressStayTap.current && event.detail !== 0) {
+                              suppressStayTap.current = false;
+                              return;
+                            }
+                            if (stay.reservationId) onOpenReservation(property.id, stay.reservationId);
+                            else onOpenImportedStay(property.id, stay);
+                          }}
                           className={`absolute top-1 h-10 overflow-hidden text-left text-xs font-semibold transition-[filter,box-shadow] focus:outline-none focus:ring-2 focus:ring-[var(--brand-orange)] focus:ring-offset-1 ${
                             isAvailabilityBlock
                               ? "z-[1] rounded-lg border border-dashed border-slate-500/55 bg-slate-500/[0.06] px-2 text-slate-500 shadow-none hover:bg-slate-500/[0.10]"
@@ -640,7 +677,9 @@ export function MasterCalendar({
                               ? "rounded-l-sm rounded-r-lg border-l-2 border-dashed border-white/75 pl-1.5 pr-2"
                               : isAvailabilityBlock ? "" : "rounded-lg px-2"
                           } ${(stay.hasOutstandingBalance || stay.hasMissingAirbnbDetails) && !isAvailabilityBlock ? "ring-2 ring-inset ring-amber-300/90" : ""}`}
-                          style={{ left, width, backgroundColor: isAvailabilityBlock ? undefined : color.background, color: isAvailabilityBlock ? undefined : color.foreground }}
+                          style={{ left, width, backgroundColor: isAvailabilityBlock ? undefined : color.background,
+                            color: isAvailabilityBlock ? undefined : color.foreground, userSelect: canEditTimes ? "none" : undefined,
+                            WebkitTouchCallout: canEditTimes ? "none" : undefined }}
                           title={`${stay.extensionOfId ? "Extensión de estadía · " : ""}${stay.name} · ${formatRange(stay.start, stay.end)} · ${platformLabel(stay.platform)}${stay.blockReason ? ` · Motivo: ${stay.blockReason}` : ""}${stay.totalPrice != null ? ` · ${stay.currency === "USD" ? `USD ${stay.totalPrice}` : formatBolivianos(stay.totalPrice)}` : ""}`}
                         >
                           {(stay.hasOutstandingBalance || stay.hasMissingAirbnbDetails) && !isAvailabilityBlock && (
@@ -780,7 +819,8 @@ export function MasterCalendar({
 
       <div className="hidden flex-wrap items-center gap-x-4 gap-y-2 border-t border-[var(--line)] px-4 py-2 text-[10px] text-[var(--ink-4)] sm:flex">
         {[
-          ["#ff385c", "Airbnb"], ["transparent", "No disponible"], ["#1769aa", "Booking"], ["#159a73", "Directa"], ["#5b4bc4", "Vrbo"],
+          [stayChannelColors.airbnb, "Airbnb"], ["transparent", "No disponible"], [stayChannelColors.booking, "Booking"],
+          [stayChannelColors.direct, "Directa"], [stayChannelColors.vrbo, "Vrbo"],
         ].map(([color, label]) => (
           <span key={label} className="inline-flex items-center gap-1.5">
             <span className={`h-2 w-2 rounded-full ${label === "No disponible" ? "border border-dashed border-slate-500/70 bg-slate-500/5" : ""}`} style={{ backgroundColor: color }} />

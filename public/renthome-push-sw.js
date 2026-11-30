@@ -1,8 +1,13 @@
+self.addEventListener("install", (event) => {
+  event.waitUntil(self.skipWaiting());
+});
+
 self.addEventListener("push", (event) => {
   if (!event.data) return;
   const { title, body, path, tag } = event.data.json();
   event.waitUntil(self.registration.showNotification(title, {
-    body, tag, data: { path }, icon: "/icon-192.png",
+    // A correction replaces the old state; a reconfirmation has to alert again.
+    body, tag, renotify: Boolean(tag), data: { path }, icon: "/icon-192.png",
   }));
 });
 

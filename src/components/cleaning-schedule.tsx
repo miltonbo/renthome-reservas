@@ -1,6 +1,7 @@
 "use client";
 
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { CircleCheck } from "lucide-react";
 import { EmptyState } from "@/components/empty-state";
 import { useI18n } from "@/lib/i18n/context";
 import type { Locale } from "@/lib/i18n/translations";
@@ -8,6 +9,10 @@ import type { Property, CalendarLink, DateOverride, Reservation } from "@/lib/ty
 import { bookingWindowCutoff } from "@/lib/types";
 import { toReservationDateInput } from "@/lib/reservation-dates";
 import { ownerUsePeriods } from "@/lib/date-overrides";
+import { RentHomePushControl } from "@/components/renthome-push-control";
+import { arrivalLabel, CleaningPriority, sortCleanings, useRentHomeTurnovers, type Turnover } from "@/components/renthome-turnover-data";
+
+const readyTime = new Intl.DateTimeFormat("es-BO", { timeZone: "America/La_Paz", hour: "2-digit", minute: "2-digit", hour12: false });
 
 interface CopyShape {
   dateLocale: string;
@@ -917,6 +922,7 @@ export const CleaningSchedule = forwardRef<CleaningScheduleHandle, CleaningSched
   // cleaner's identityKey for a per-cleaner button. Drives the transient
   // "Copied!" label so only the pressed button flips.
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [shownReadyDetails, setShownReadyDetails] = useState<string | null>(null);
   const [showAllFuture, setShowAllFuture] = useState(false);
   const includePotential = controlledIncludePotential ?? false;
 
@@ -1077,6 +1083,8 @@ export const CleaningSchedule = forwardRef<CleaningScheduleHandle, CleaningSched
     [futureDays, includePotential]
   );
   const tomorrowStr = addDaysStr(todayStr, 1);
+  const rentHomeToday = useRentHomeTurnovers(todayStr, operationsMode);
+  const rentHomeTomorrow = useRentHomeTurnovers(tomorrowStr, operationsMode);
   const targetProperties = useMemo(
     () => mode === "property" && selectedPropertyId ? properties.filter((property) => property.id === selectedPropertyId) : properties,
     [mode, properties, selectedPropertyId],
@@ -1355,6 +1363,7 @@ export const CleaningSchedule = forwardRef<CleaningScheduleHandle, CleaningSched
       checkin?: StayMovement;
       checkout?: StayMovement;
       cleaning?: CleaningDay;
+      handoff?: Turnover;
     }>();
     for (const movement of movements) {
       const row = rowsByProperty.get(movement.propertyId) ?? { propertyName: movement.propertyName };
@@ -1366,12 +1375,26 @@ export const CleaningSchedule = forwardRef<CleaningScheduleHandle, CleaningSched
       row.cleaning = cleaning;
       rowsByProperty.set(cleaning.propertyId, row);
     }
-    const rows = Array.from(rowsByProperty.values()).sort((a, b) => a.propertyName.localeCompare(b.propertyName));
-    const checkinCount = rows.filter((row) => row.checkin).length;
-    const cleaningCount = rows.filter((row) => row.cleaning).length;
+    const handoffs = copyKey === "today" ? rentHomeToday : rentHomeTomorrow;
+    for (const handoff of handoffs.current?.rows ?? []) {
+      const row = rowsByProperty.get(handoff.id);
+      if (row) row.handoff = handoff;
+      else if (handoff.scheduled || handoff.checkoutAt || handoff.readyAt || handoff.nextArrival?.date === date) {
+        rowsByProperty.set(handoff.id, { propertyName: handoff.name, handoff });
+      }
+    }
+    const hasHandoffCleaning = (row: { handoff?: Turnover }) => Boolean(row.handoff?.scheduled || row.handoff?.checkoutAt || row.handoff?.readyAt);
+    const rows = Array.from(rowsByProperty.entries()).sort(([, a], [, b]) => {
+      const priority = Number(hasHandoffCleaning(b)) - Number(hasHandoffCleaning(a));
+      if (priority) return priority;
+      if (hasHandoffCleaning(a) && a.handoff && b.handoff) return sortCleanings(a.handoff, b.handoff);
+      return a.propertyName.localeCompare(b.propertyName);
+    });
+    const checkinCount = rows.filter(([, row]) => row.checkin || row.handoff?.nextArrival?.date === date).length;
+    const cleaningCount = rows.filter(([, row]) => row.cleaning || hasHandoffCleaning(row)).length;
 
     return (
-    <section aria-labelledby={`operations-${date}`} className="overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--bg-2)] shadow-sm">
+    <section id={copyKey === "today" ? "renthome-turnovers" : undefined} aria-labelledby={`operations-${date}`} className="overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--bg-2)] shadow-sm">
       <div className="flex items-center justify-between border-b-2 border-[var(--m-accent)]/35 bg-[var(--bg-3)] px-4 py-3">
         <div className="flex flex-wrap items-center gap-2">
           <h3 id={`operations-${date}`} className="text-base font-bold text-[var(--ink)]">{label}</h3>
@@ -1390,20 +1413,34 @@ export const CleaningSchedule = forwardRef<CleaningScheduleHandle, CleaningSched
           {copiedKey === copyKey ? t("common.copied") : copyKey === "today" ? c.copyToday : c.copyTomorrow}
         </button>
       </div>
+      {handoffs.error && <p role="alert" className="px-4 py-2 text-sm text-[var(--ink-2)]">{handoffs.error}</p>}
+      {handoffs.status && <p role="status" className="px-4 py-2 text-sm text-[var(--ink-2)]">{handoffs.status}</p>}
       {rows.length === 0 ? (
         <div className="px-4 py-5 text-sm text-[var(--ink-4)]">Sin movimientos ni limpiezas.</div>
       ) : (
         <div className="divide-y divide-[var(--line)]/50">
-          {rows.map((row) => {
+          {rows.map(([propertyId, row]) => {
             const isTurnover = Boolean(row.checkout && row.checkin);
             const isCleanerConflict = Boolean(row.cleaning?.cleanerKey && conflictByDateAndKey.get(date)?.has(row.cleaning.cleanerKey));
+            const handoff = row.handoff;
+            const detailsId = "ready-details-" + date + "-" + propertyId;
+            const detailsOpen = shownReadyDetails === detailsId;
+            const canChange = handoff && !handoff.readyAt && handoffs.current && date <= handoffs.current.today
+              && (handoff.checkoutAt || (handoff.scheduled && handoff.occupancy !== "staying" && handoff.occupancy !== "owner-use"));
             return (
             <div
-              key={row.propertyName}
-              className={`grid gap-3 px-4 py-3 sm:grid-cols-[minmax(145px,0.7fr)_minmax(320px,2fr)_auto] sm:items-center ${isTurnover ? "border-l-4 border-l-amber-400 bg-amber-400/[0.06]" : "hover:bg-[var(--bg-3)]/70"}`}
+              key={propertyId}
+              className="grid gap-3 px-4 py-3 sm:grid-cols-[minmax(105px,0.75fr)_minmax(150px,1.4fr)_auto] sm:items-center hover:bg-[var(--bg-3)]/70"
             >
               <div className="min-w-0">
-                <div className="truncate text-sm font-semibold text-[var(--ink)]">{row.propertyName}</div>
+                <div className="break-words text-sm font-semibold text-[var(--ink)]">{row.propertyName}</div>
+                {handoff?.readyAt && <button type="button" aria-label={"Ver confirmación de limpieza de " + row.propertyName}
+                    aria-expanded={detailsOpen} aria-controls={detailsId}
+                    onClick={() => setShownReadyDetails(detailsOpen ? null : detailsId)}
+                    className="mt-1 inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-emerald-500/55 bg-emerald-500/12 px-2 text-xs font-semibold text-[var(--ink)] hover:bg-emerald-500/20 focus-visible:outline-2 focus-visible:outline-offset-2">
+                    <CircleCheck size={24} strokeWidth={2.5} aria-hidden="true" className="shrink-0 text-emerald-700 dark:text-emerald-300" />
+                    Listo
+                  </button>}
                 {row.cleaning?.cleanerName && <div className="mt-0.5 text-[11px] text-[var(--ink-4)]">🧹 {row.cleaning.cleanerName}</div>}
               </div>
               <div className="min-w-0 space-y-1.5 text-xs text-[var(--ink-2)]">
@@ -1421,11 +1458,27 @@ export const CleaningSchedule = forwardRef<CleaningScheduleHandle, CleaningSched
                   </>
                 )}
                 {row.cleaning?.isManual && <div className="text-[var(--ink-3)]">{row.cleaning.manualNote?.trim() || t("cleaning.manualCleaning")}</div>}
+                {handoff?.nextArrival && <p className="text-xs text-[var(--ink-2)]">Próximo ingreso {arrivalLabel(handoff.nextArrival, date)}</p>}
+                {handoff?.cleaner && <p className="text-xs text-[var(--ink-2)]">
+                  <strong>{handoff.readyAt ? "Realizada por" : "Asignada a"}</strong> {handoff.cleaner.name}
+                </p>}
               </div>
               <div className="flex flex-wrap items-center gap-1.5 sm:justify-end">
-                {row.cleaning && <span className="inline-flex h-5 items-center rounded-full bg-emerald-500/10 px-2 text-[10px] font-bold leading-none text-emerald-400">Limpieza</span>}
+                {handoff && hasHandoffCleaning(row) ? <CleaningPriority room={handoff} />
+                  : row.cleaning && <span className="inline-flex h-5 items-center rounded-full bg-emerald-500/10 px-2 text-[10px] font-bold leading-none text-emerald-400">Limpieza</span>}
+                {handoff?.checkoutAt && !handoff.readyAt && <span className="text-xs font-medium text-[var(--ink-2)]">Salida confirmada</span>}
+                {canChange && <button type="button" disabled={handoffs.saving !== null}
+                  className="min-h-11 rounded-md border border-[var(--line-2)] px-2.5 text-xs font-semibold hover:bg-[var(--bg-3)] disabled:opacity-60"
+                  onClick={() => void handoffs.mark(handoff, handoff.checkoutAt ? "undo-checkout" : "checkout")}>
+                  {handoffs.saving === handoff.id ? "Guardando…" : handoff.checkoutAt ? "Desmarcar salida"
+                    : handoff.occupancy === "checkout-pending" ? "Confirmar salida" : "Liberar para limpieza"}
+                </button>}
                 {isCleanerConflict && <span className="inline-flex h-5 items-center rounded-full bg-amber-500/10 px-2 text-[10px] font-semibold leading-none text-amber-500">⚠ {t("cleaning.cleanerConflictShort")}</span>}
               </div>
+              {handoff?.readyAt && <p id={detailsId} hidden={!detailsOpen}
+                className="rounded-lg border border-emerald-500/35 bg-emerald-500/8 px-3 py-2 text-sm text-[var(--ink-2)] sm:col-span-3">
+                La supervisora confirmó que la limpieza terminó a las {readyTime.format(new Date(handoff.readyAt))}. El departamento está listo para recibir al huésped.
+              </p>}
             </div>
           )})}
         </div>
@@ -1449,6 +1502,12 @@ export const CleaningSchedule = forwardRef<CleaningScheduleHandle, CleaningSched
             <h2 className="text-base font-bold text-[var(--ink)]">Operación diaria</h2>
             <p className="mt-1 text-xs text-[var(--ink-3)]">Ingresos, salidas y limpiezas consolidados por departamento. Las extensiones no se cuentan como nuevos ingresos.</p>
           </div>
+          <RentHomePushControl />
+          {rentHomeToday.current?.supervisorSubscribed === false && (
+            <p role="alert" className="rounded-lg border border-red-500/50 bg-red-500/10 px-3 py-2 text-sm text-[var(--ink)]">
+              <strong>Supervisión sin avisos.</strong> La supervisora debe abrir DeptosBO y permitir las notificaciones en su dispositivo.
+            </p>
+          )}
           <div className="grid gap-4 xl:grid-cols-2">
             {renderOperationsGroup(todayStr, "Hoy", nearMovements.today, nearCleaningDays.today, "today")}
             {renderOperationsGroup(tomorrowStr, "Mañana", nearMovements.tomorrow, nearCleaningDays.tomorrow, "tomorrow")}

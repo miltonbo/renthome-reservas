@@ -82,6 +82,7 @@ const NAV: NavGroup[] = [
       { label: { en: "Site settings", ru: "Настройки сайта", de: "Seiteneinstellungen", fr: "Paramètres du site", es: "Configuración del sitio" }, href: "/dashboard/admin/workspace/site-settings", requiresSuperadmin: true },
       { label: { en: "Properties", ru: "Объекты", de: "Objekte", fr: "Logements", es: "Alojamientos" }, href: "/dashboard/admin/workspace/properties" },
       { label: { en: "Cleaners", ru: "Уборщики", de: "Reinigungskräfte", fr: "Agents d'entretien", es: "Personal de limpieza" }, href: "/dashboard/admin/workspace/cleaners" },
+      { label: { en: "Cleaning report", ru: "Отчёт об уборках", de: "Reinigungsbericht", fr: "Rapport de ménage", es: "Informe de limpiezas" }, href: "/dashboard/admin/workspace/cleaning-report", requiresSuperadmin: true },
       { label: { en: "Message templates", ru: "Шаблоны сообщений", de: "Nachrichtenvorlagen", fr: "Modèles de messages", es: "Plantillas de mensajes" }, href: "/dashboard/admin/workspace/message-templates" },
       { label: { en: "Audit log", ru: "Журнал", de: "Protokoll", fr: "Journal", es: "Auditoría" }, href: "/dashboard/admin/workspace/audit" },
     ],

@@ -1,81 +1,82 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Bell } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { BellRing } from "lucide-react";
 
 const endpoint = "/api/renthome-push";
+type State = "checking" | "active" | "gesture" | "denied" | "unsupported" | "unconfigured" | "error" | "forbidden";
 
-async function saveSubscription(body: unknown) {
-  const response = await fetch(endpoint, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
-  });
-  if (!response.ok) throw new Error((await response.json()).error);
-}
+export function RentHomePushControl({ required = false }: { required?: boolean }) {
+  const [state, setState] = useState<State>("checking");
+  const autoPrompted = useRef(false);
+  const running = useRef(false);
 
-export function RentHomePushControl() {
-  const [key, setKey] = useState<string | null>(null);
-  const [registered, setRegistered] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState("");
+  const connect = useCallback(async (gesture = false) => {
+    if (running.current) return;
+    running.current = true;
+    try {
+      const supported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+      // Call inside the click callback, before an await can consume the gesture.
+      const explicitPermission = supported && gesture && Notification.permission === "default"
+        ? Notification.requestPermission() : undefined;
+      const registration = supported ? await navigator.serviceWorker.getRegistration() : null;
+      const current = await registration?.pushManager.getSubscription();
+      const query = new URLSearchParams(current ? { endpoint: current.endpoint } : {});
+      const response = await fetch(endpoint + "?" + query, { cache: "no-store" });
+      if (response.status === 403) return setState("forbidden");
+      if (!response.ok) return setState("error");
+      const { publicKey, registered } = await response.json();
+      if (!publicKey) return setState("unconfigured");
+      if (!supported) return setState("unsupported");
 
-  useEffect(() => {
-    const controller = new AbortController();
-    async function load() {
-      const registration = await navigator.serviceWorker?.getRegistration();
-      const subscription = await registration?.pushManager?.getSubscription();
-      const query = new URLSearchParams(subscription ? { endpoint: subscription.endpoint } : {});
-      const response = await fetch(endpoint + "?" + query, { cache: "no-store", signal: controller.signal });
-      if (!response.ok) return;
-      const data = await response.json();
-      setKey(data.publicKey);
-      setRegistered(data.registered);
+      let permission = explicitPermission ? await explicitPermission : Notification.permission;
+      if (permission === "default" && !autoPrompted.current && !gesture) {
+        autoPrompted.current = true;
+        permission = await Notification.requestPermission().catch(() => "default" as const);
+      }
+      if (permission !== "granted") return setState(permission === "denied" ? "denied" : "gesture");
+      if (registered && current) return setState("active");
+      await navigator.serviceWorker.register("/renthome-push-sw.js");
+      const active = await navigator.serviceWorker.ready;
+      const keyBytes = Uint8Array.from(atob(publicKey.replace(/-/g, "+").replace(/_/g, "/")), (value) => value.charCodeAt(0));
+      const subscription = current ?? await active.pushManager.subscribe({
+        userVisibleOnly: true, applicationServerKey: keyBytes,
+      });
+      const saved = await fetch(endpoint, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(subscription.toJSON()),
+      });
+      setState(saved.ok ? "active" : "error");
+    } catch {
+      setState("error");
+    } finally {
+      running.current = false;
     }
-    void load().catch(() => {});
-    return () => controller.abort();
   }, []);
 
-  if (!key) return null;
+  useEffect(() => {
+    const refresh = () => { if (document.visibilityState === "visible") void connect(); };
+    refresh();
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [connect]);
 
-  async function toggle() {
-    setNotice("");
-    if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
-      setNotice("Usa Chrome en Android o escritorio. En iPhone, abre DeptosBO desde la pantalla de inicio.");
-      return;
-    }
-    setBusy(true);
-    try {
-      if (!registered && await Notification.requestPermission() !== "granted") {
-        setNotice("Permite las notificaciones de DeptosBO en los ajustes del dispositivo.");
-        return;
-      }
-      await navigator.serviceWorker.register("/renthome-push-sw.js");
-      const registration = await navigator.serviceWorker.ready;
-      const current = await registration.pushManager.getSubscription();
-      if (registered && current) {
-        await saveSubscription({ endpoint: current.endpoint, enabled: false });
-        await current.unsubscribe();
-        setRegistered(false);
-      } else {
-        const keyBytes = Uint8Array.from(atob(key!.replace(/-/g, "+").replace(/_/g, "/")), (value) => value.charCodeAt(0));
-        const subscription = current ?? await registration.pushManager.subscribe({
-          userVisibleOnly: true, applicationServerKey: keyBytes,
-        });
-        await saveSubscription(subscription.toJSON());
-        setRegistered(true);
-      }
-    } catch {
-      setNotice("No se pudo cambiar la configuración. Intenta de nuevo.");
-    } finally {
-      setBusy(false);
-    }
-  }
+  if (state === "active" || state === "checking" || state === "forbidden" || (!required && state === "unconfigured")) return null;
+  const message = state === "unsupported" ? "Este navegador no puede recibir avisos. En iPhone, abre DeptosBO desde la pantalla de inicio."
+    : state === "unconfigured" ? "El servidor aún no tiene configuradas las notificaciones. Avísale a administración."
+    : state === "error" ? "DeptosBO no pudo registrar este dispositivo. Vuelve a intentarlo."
+    : state === "denied" ? "Debes permitir las notificaciones de DeptosBO en los ajustes del navegador o del dispositivo."
+    : "Debes aceptar las notificaciones para recibir los avisos de limpieza.";
 
-  return <div className="flex flex-wrap items-center gap-2">
-    <button type="button" onClick={toggle} disabled={busy}
-      className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--line-2)] px-3 text-sm font-semibold hover:bg-[var(--bg-3)] disabled:opacity-60">
-      <Bell size={16} aria-hidden="true" />
-      {busy ? "Guardando…" : registered ? "Desactivar avisos" : "Activar notificaciones"}
-    </button>
-    <span role="status" className="text-sm text-[var(--ink-2)]">{notice}</span>
+  return <div role="alert" className="grid grid-cols-[auto_1fr] items-start gap-x-2 gap-y-2 rounded-lg border border-red-500/50 bg-red-500/10 px-3 py-2 text-sm text-[var(--ink)]">
+    <BellRing size={16} aria-hidden="true" className="mt-0.5" />
+    <span><strong>Notificaciones requeridas.</strong> {message}</span>
+    {(state === "gesture" || state === "error") && <button type="button" onClick={() => void connect(true)}
+      className="col-start-2 min-h-11 justify-self-start rounded-md border border-red-500/50 px-3 font-semibold hover:bg-red-500/10">
+      {state === "gesture" ? "Solicitar permiso" : "Volver a intentar"}
+    </button>}
   </div>;
 }

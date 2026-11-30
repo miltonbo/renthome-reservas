@@ -4,6 +4,7 @@ import "dotenv/config";
 import path from "node:path";
 import fs from "node:fs";
 import { DEFAULT_PRICING_STRATEGY, PRICING_STRATEGY_SETTINGS_KEY } from "../src/lib/pricing-strategy";
+import { cleaningPersonKey, initialCleaningPeople } from "../src/lib/cleaning-person-name";
 
 function resolveDbConfig(): { url: string; authToken?: string; label: string } {
   const dbUrl = process.env.DATABASE_URL;
@@ -29,6 +30,39 @@ const adapter = new PrismaLibSql({ url: config.url, authToken: config.authToken 
 const prisma = new PrismaClient({ adapter });
 
 const schema = `
+CREATE TABLE IF NOT EXISTS "CleaningWorkAssignment" (
+    "propertyId" INTEGER NOT NULL REFERENCES "Property"("id") ON DELETE CASCADE,
+    "date" TEXT NOT NULL,
+    "cleanerId" INTEGER NOT NULL REFERENCES "Cleaner"("id") ON DELETE RESTRICT,
+    "assignedBy" INTEGER NOT NULL,
+    "assignedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY ("propertyId", "date")
+);
+CREATE TABLE IF NOT EXISTS "CalendarStaySchedule" (
+    "propertyId" INTEGER NOT NULL REFERENCES "Property"("id") ON DELETE CASCADE,
+    "platform" TEXT NOT NULL,
+    "uid" TEXT NOT NULL,
+    "arrival" TEXT,
+    "departure" TEXT,
+    "arrivalAsap" BOOLEAN,
+    PRIMARY KEY ("propertyId", "platform", "uid")
+);
+CREATE INDEX IF NOT EXISTS "CleaningWorkAssignment_date_idx" ON "CleaningWorkAssignment"("date");
+CREATE INDEX IF NOT EXISTS "CleaningWorkAssignment_cleanerId_idx" ON "CleaningWorkAssignment"("cleanerId");
+CREATE TABLE IF NOT EXISTS "RentHomeManualCleaning" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "propertyId" INTEGER NOT NULL REFERENCES "Property"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    "date" TEXT NOT NULL,
+    "time" TEXT NOT NULL,
+    "cleanerId" INTEGER REFERENCES "Cleaner"("id") ON DELETE SET NULL ON UPDATE CASCADE,
+    "completedAt" DATETIME,
+    "cancelledAt" DATETIME,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL
+);
+CREATE INDEX IF NOT EXISTS "RentHomeManualCleaning_date_cancelledAt_idx" ON "RentHomeManualCleaning"("date", "cancelledAt");
+CREATE INDEX IF NOT EXISTS "RentHomeManualCleaning_completedAt_idx" ON "RentHomeManualCleaning"("completedAt");
+CREATE INDEX IF NOT EXISTS "RentHomeManualCleaning_propertyId_idx" ON "RentHomeManualCleaning"("propertyId");
 CREATE TABLE IF NOT EXISTS "PushSubscription" (
     "endpoint" TEXT NOT NULL PRIMARY KEY,
     "userId" INTEGER NOT NULL REFERENCES "User"("id") ON DELETE CASCADE,
@@ -39,8 +73,8 @@ CREATE INDEX IF NOT EXISTS "PushSubscription_userId_idx" ON "PushSubscription"("
 CREATE TABLE IF NOT EXISTS "CleaningTurnover" (
     "propertyId" INTEGER NOT NULL REFERENCES "Property"("id") ON DELETE CASCADE,
     "date" TEXT NOT NULL,
-    "checkoutAt" DATETIME NOT NULL,
-    "checkoutBy" INTEGER NOT NULL,
+    "checkoutAt" DATETIME,
+    "checkoutBy" INTEGER,
     "readyAt" DATETIME,
     "readyBy" INTEGER,
     PRIMARY KEY ("propertyId", "date")
@@ -1946,6 +1980,58 @@ CREATE INDEX IF NOT EXISTS "ChannelPerformanceMetric_channel_metric_periodEnd_id
     await prisma.$executeRawUnsafe(`DROP TABLE "PricingPolicy_legacy"`);
     await prisma.$executeRawUnsafe(`CREATE UNIQUE INDEX "PricingPolicy_propertyId_channel_key" ON "PricingPolicy"("propertyId", "channel")`);
     await prisma.$executeRawUnsafe(`CREATE INDEX "PricingPolicy_channel_isActive_idx" ON "PricingPolicy"("channel", "isActive")`);
+  }
+
+  const turnoverColumns = await prisma.$queryRawUnsafe<Array<{ name: string; notnull: number }>>('PRAGMA table_info("CleaningTurnover")');
+  if (turnoverColumns.some((column) => (column.name === "checkoutAt" || column.name === "checkoutBy") && column.notnull)) {
+    await prisma.$transaction(async (db) => {
+      await db.$executeRawUnsafe('ALTER TABLE "CleaningTurnover" RENAME TO "CleaningTurnover_required_checkout"');
+      await db.$executeRawUnsafe(
+        'CREATE TABLE "CleaningTurnover" ("propertyId" INTEGER NOT NULL REFERENCES "Property"("id") ON DELETE CASCADE, "date" TEXT NOT NULL, "checkoutAt" DATETIME, "checkoutBy" INTEGER, "readyAt" DATETIME, "readyBy" INTEGER, PRIMARY KEY ("propertyId", "date"))',
+      );
+      await db.$executeRawUnsafe(
+        'INSERT INTO "CleaningTurnover" ("propertyId", "date", "checkoutAt", "checkoutBy", "readyAt", "readyBy") SELECT "propertyId", "date", "checkoutAt", "checkoutBy", "readyAt", "readyBy" FROM "CleaningTurnover_required_checkout"',
+      );
+      await db.$executeRawUnsafe('DROP TABLE "CleaningTurnover_required_checkout"');
+    });
+  }
+
+  const reservationTimes = await prisma.$queryRawUnsafe<Array<{ name: string }>>('PRAGMA table_info("Reservation")');
+  if (!reservationTimes.some((column) => column.name === "expectedCheckInTime")) {
+    await prisma.$executeRawUnsafe('ALTER TABLE "Reservation" ADD COLUMN "expectedCheckInTime" TEXT');
+  }
+  if (!reservationTimes.some((column) => column.name === "expectedCheckOutTime")) {
+    await prisma.$executeRawUnsafe('ALTER TABLE "Reservation" ADD COLUMN "expectedCheckOutTime" TEXT');
+  }
+  if (!reservationTimes.some((column) => column.name === "arrivalAsap")) {
+    await prisma.$executeRawUnsafe('ALTER TABLE "Reservation" ADD COLUMN "arrivalAsap" BOOLEAN NOT NULL DEFAULT false');
+  }
+  const calendarStayTimes = await prisma.$queryRawUnsafe<Array<{ name: string }>>('PRAGMA table_info("CalendarStaySchedule")');
+  if (!calendarStayTimes.some((column) => column.name === "arrivalAsap")) {
+    await prisma.$executeRawUnsafe('ALTER TABLE "CalendarStaySchedule" ADD COLUMN "arrivalAsap" BOOLEAN');
+  }
+  const cleanerColumns = await prisma.$queryRawUnsafe<Array<{ name: string }>>('PRAGMA table_info("Cleaner")');
+  if (!cleanerColumns.some((column) => column.name === "normalizedName")) {
+    await prisma.$executeRawUnsafe('ALTER TABLE "Cleaner" ADD COLUMN "normalizedName" TEXT');
+  }
+  await prisma.$executeRawUnsafe('CREATE UNIQUE INDEX IF NOT EXISTS "Cleaner_ownerUserId_normalizedName_key" ON "Cleaner"("ownerUserId", "normalizedName")');
+  const ownerUserId = Number(process.env.RENTHOME_OWNER_ID);
+  if (Number.isSafeInteger(ownerUserId) && ownerUserId > 0 &&
+    await prisma.user.findUnique({ where: { id: ownerUserId }, select: { id: true } })) {
+    const profiles = await prisma.cleaner.findMany({ where: { ownerUserId }, orderBy: { id: "asc" } });
+    const existingKeys = new Set(profiles.map((profile) => profile.normalizedName).filter(Boolean));
+    for (const profile of profiles) {
+      if (profile.normalizedName) continue;
+      const normalizedName = cleaningPersonKey(profile.name);
+      if (!normalizedName || existingKeys.has(normalizedName)) continue;
+      await prisma.cleaner.update({ where: { id: profile.id }, data: { normalizedName } });
+      existingKeys.add(normalizedName);
+    }
+    for (const name of initialCleaningPeople) {
+      const normalizedName = cleaningPersonKey(name);
+      await prisma.cleaner.upsert({ where: { ownerUserId_normalizedName: { ownerUserId, normalizedName } },
+        create: { ownerUserId, normalizedName, name }, update: {} });
+    }
   }
 
   const pricingStrategy = await prisma.appSettings.findUnique({

@@ -136,10 +136,13 @@ model Property {
   bookingOriginReservations  Reservation[]              @relation("BookingOriginalProperty")
   calendarLinks              CalendarLink[]
   calendarEvents             CalendarEvent[]
+  calendarStaySchedules      CalendarStaySchedule[]
   dateOverrides              DateOverride[]
   cleanerAssignments         CleanerAssignment[]
   cleaningRecords            CleaningRecord[]
   cleaningTurnovers          CleaningTurnover[]
+  manualCleanings            RentHomeManualCleaning[]
+  cleaningWorkAssignments    CleaningWorkAssignment[]
   messageTemplates           MessageTemplate[]
   managers                   PropertyManager[]
   managerInvites             PropertyManagerInvite[]
@@ -224,12 +227,44 @@ model CleaningTurnover {
   propertyId  Int
   property    Property  @relation(fields: [propertyId], references: [id], onDelete: Cascade)
   date        String
-  checkoutAt  DateTime
-  checkoutBy  Int
+  checkoutAt  DateTime?
+  checkoutBy  Int?
   readyAt     DateTime?
   readyBy     Int?
 
   @@id([propertyId, date])
+}
+
+model CleaningWorkAssignment {
+  propertyId Int
+  property   Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  date       String
+  cleanerId  Int
+  cleaner    Cleaner  @relation(fields: [cleanerId], references: [id], onDelete: Restrict)
+  assignedBy Int
+  assignedAt DateTime @default(now())
+
+  @@id([propertyId, date])
+  @@index([date])
+  @@index([cleanerId])
+}
+
+model RentHomeManualCleaning {
+  id          String    @id
+  propertyId  Int
+  property    Property  @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  date        String
+  time        String
+  cleanerId   Int?
+  cleaner     Cleaner?  @relation(fields: [cleanerId], references: [id], onDelete: SetNull)
+  completedAt DateTime?
+  cancelledAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([date, cancelledAt])
+  @@index([completedAt])
+  @@index([propertyId])
 }
 
 model CleaningRecord {
@@ -260,11 +295,15 @@ model Cleaner {
   ownerUserId Int
   owner       User                @relation("CleanerProfiles", fields: [ownerUserId], references: [id], onDelete: Cascade)
   name        String
+  normalizedName String?
   phone       String?
   createdAt   DateTime            @default(now())
   assignments CleanerAssignment[] @relation("CleanerProfileAssignments")
+  workAssignments CleaningWorkAssignment[]
+  manualCleanings RentHomeManualCleaning[]
 
   @@index([ownerUserId])
+  @@unique([ownerUserId, normalizedName])
 }
 
 model CleanerAssignment {
@@ -305,6 +344,18 @@ model CalendarLink {
   failureCount  Int             @default(0)
   createdAt     DateTime        @default(now())
   events        CalendarEvent[]
+}
+
+model CalendarStaySchedule {
+  propertyId Int
+  property   Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  platform   String
+  uid        String
+  arrival    String?
+  departure  String?
+  arrivalAsap Boolean?
+
+  @@id([propertyId, platform, uid])
 }
 
 model CalendarEvent {
@@ -377,6 +428,9 @@ model Reservation {
   name                      String
   checkIn                   DateTime
   checkOut                  DateTime
+  expectedCheckInTime       String?
+  expectedCheckOutTime      String?
+  arrivalAsap               Boolean   @default(false)
   // Actual booking/payment channel. A host-entered extension of an
   // Airbnb/Booking stay is "direct"; the source platform is kept
   // separately in linkedEventPlatform so feeds and UI do not mistake the

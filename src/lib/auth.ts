@@ -170,7 +170,7 @@ async function _getSession(): Promise<{
         const pathname = (await headers()).get("x-pathname");
         if (pathname?.startsWith("/api/") && ![
           "/api/auth/session", "/api/auth/me", "/api/auth/logout",
-          "/api/renthome-turnovers", "/api/renthome-push",
+          "/api/renthome-turnovers", "/api/renthome-turnovers/manual", "/api/renthome-push",
         ].includes(pathname)) return null;
       }
     } catch {
