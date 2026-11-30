@@ -7,7 +7,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { RentHomePushControl } from "@/components/renthome-push-control";
 import { CleaningPersonPicker } from "@/components/cleaning-person-picker";
 import { ManualCleaningDialog, RentHomeManualCleanings, type ManualCleaningEditor } from "@/components/renthome-manual-cleanings";
-import { arrivalLabel, canClean, CleaningPriority, cleaningWindow, compareNextArrivals, formatTurnoverCopy, sortCleanings, turnoverChannelName, useRentHomeTurnovers, type Turnover, type TurnoverGuest } from "@/components/renthome-turnover-data";
+import { arrivalLabel, arrivalOnDate, canClean, CleaningPriority, cleaningWindow, compareNextArrivals, formatTurnoverCopy, sortCleanings, turnoverChannelName, useRentHomeTurnovers, type Turnover, type TurnoverGuest } from "@/components/renthome-turnover-data";
 import { canConfirmTurnoverCheckout } from "@/lib/renthome-turnover-checkout";
 import { stayChannelColors } from "@/lib/channel-colors";
 
@@ -72,7 +72,8 @@ export function RentHomeTurnoverBoard({ administrator = false, fallback }: { adm
   const [manualFeedback, setManualFeedback] = useState<{ date: string; message: string }>();
   const { current, denied, error, status, saving, refresh, mark } = useRentHomeTurnovers(date);
   const selectedDate = date || current?.date || "";
-  const cleanings = current?.rows.filter((room) => room.scheduled || room.readyAt || (room.checkoutAt && !room.departure)).sort(sortCleanings) ?? [];
+  const cleanings = current?.rows.filter((room) => room.scheduled || room.readyAt || (room.checkoutAt && !room.departure))
+    .sort((a, b) => sortCleanings(a, b, current.date)) ?? [];
   const pending = cleanings.filter((room) => !room.readyAt);
   const ready = cleanings.filter((room) => room.readyAt);
   const manualCleanings = current?.manualCleanings ?? [];
@@ -217,6 +218,7 @@ export function RentHomeTurnoverBoard({ administrator = false, fallback }: { adm
             {(view === "ready" ? ready : pending).map((row) => {
               const rowKey = current.date + "-" + row.id;
               const detailsOpen = readyDetails === rowKey;
+              const arrival = arrivalOnDate(row, current.date);
               return <li key={rowKey} className="flex flex-wrap items-center justify-between gap-3 py-4">
               <div className="min-w-0 space-y-1">
                 <p className="font-semibold">{row.name}</p>
@@ -226,7 +228,7 @@ export function RentHomeTurnoverBoard({ administrator = false, fallback }: { adm
                     {canClean(row) ? <CircleCheck size={14} aria-hidden="true" /> : <Clock3 size={14} aria-hidden="true" />}
                     {!row.scheduled ? "Revisar reserva" : canClean(row) ? "Ya se puede limpiar" : row.occupancy === "checkout-pending" ? "En espera de salida" : "Por liberar"}
                   </span>}
-                  <CleaningPriority room={row} />
+                  <CleaningPriority room={row} date={current.date} />
                 </div>
                 {administrator && row.departure ? <GuestMovement label="Sale" guest={row.departure} propertyId={row.id}
                   detail={departureLabel(row)} /> : <p className="text-sm tabular-nums text-[var(--ink-2)]">
@@ -236,9 +238,9 @@ export function RentHomeTurnoverBoard({ administrator = false, fallback }: { adm
                     : "Limpieza pendiente de autorización"}
                   {!row.scheduled && !row.readyAt ? " · Revisar cambio de reserva" : ""}
                 </p>}
-                {row.nextArrival && (administrator ? <GuestMovement label="Próximo ingreso" guest={row.nextArrival} propertyId={row.id}
-                  detail={arrivalLabel(row.nextArrival, current.date, false)} />
-                  : <p className="text-sm text-[var(--ink-2)]">Próximo ingreso {arrivalLabel(row.nextArrival, current.date)}</p>)}
+                {arrival && (administrator ? <GuestMovement label="Ingreso" guest={arrival} propertyId={row.id}
+                  detail={arrivalLabel(arrival, current.date, false)} />
+                  : <p className="text-sm text-[var(--ink-2)]">Ingreso {arrivalLabel(arrival, current.date)}</p>)}
                 {view === "cleaning" && cleaningWindow(row, current.date) && <p className="text-sm font-medium">{cleaningWindow(row, current.date)}</p>}
                 {administrator && row.cleaner && <p className="text-sm text-[var(--ink-2)]">
                   <strong>{row.readyAt ? "Realizada por" : "Asignada a"}</strong> {row.cleaner.name}

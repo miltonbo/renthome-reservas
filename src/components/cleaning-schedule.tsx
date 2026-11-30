@@ -10,7 +10,7 @@ import { bookingWindowCutoff } from "@/lib/types";
 import { toReservationDateInput } from "@/lib/reservation-dates";
 import { ownerUsePeriods } from "@/lib/date-overrides";
 import { RentHomePushControl } from "@/components/renthome-push-control";
-import { arrivalLabel, CleaningPriority, sortCleanings, useRentHomeTurnovers, type Turnover } from "@/components/renthome-turnover-data";
+import { arrivalLabel, arrivalOnDate, CleaningPriority, sortCleanings, useRentHomeTurnovers, type Turnover } from "@/components/renthome-turnover-data";
 
 const readyTime = new Intl.DateTimeFormat("es-BO", { timeZone: "America/La_Paz", hour: "2-digit", minute: "2-digit", hour12: false });
 
@@ -1387,7 +1387,7 @@ export const CleaningSchedule = forwardRef<CleaningScheduleHandle, CleaningSched
     const rows = Array.from(rowsByProperty.entries()).sort(([, a], [, b]) => {
       const priority = Number(hasHandoffCleaning(b)) - Number(hasHandoffCleaning(a));
       if (priority) return priority;
-      if (hasHandoffCleaning(a) && a.handoff && b.handoff) return sortCleanings(a.handoff, b.handoff);
+      if (hasHandoffCleaning(a) && a.handoff && b.handoff) return sortCleanings(a.handoff, b.handoff, date);
       return a.propertyName.localeCompare(b.propertyName);
     });
     const checkinCount = rows.filter(([, row]) => row.checkin || row.handoff?.nextArrival?.date === date).length;
@@ -1423,6 +1423,7 @@ export const CleaningSchedule = forwardRef<CleaningScheduleHandle, CleaningSched
             const isTurnover = Boolean(row.checkout && row.checkin);
             const isCleanerConflict = Boolean(row.cleaning?.cleanerKey && conflictByDateAndKey.get(date)?.has(row.cleaning.cleanerKey));
             const handoff = row.handoff;
+            const arrival = handoff ? arrivalOnDate(handoff, date) : null;
             const detailsId = "ready-details-" + date + "-" + propertyId;
             const detailsOpen = shownReadyDetails === detailsId;
             const canChange = handoff && !handoff.readyAt && handoffs.current && date <= handoffs.current.today
@@ -1458,13 +1459,13 @@ export const CleaningSchedule = forwardRef<CleaningScheduleHandle, CleaningSched
                   </>
                 )}
                 {row.cleaning?.isManual && <div className="text-[var(--ink-3)]">{row.cleaning.manualNote?.trim() || t("cleaning.manualCleaning")}</div>}
-                {handoff?.nextArrival && <p className="text-xs text-[var(--ink-2)]">Próximo ingreso {arrivalLabel(handoff.nextArrival, date)}</p>}
+                {arrival && <p className="text-xs text-[var(--ink-2)]">Ingreso {arrivalLabel(arrival, date)}</p>}
                 {handoff?.cleaner && <p className="text-xs text-[var(--ink-2)]">
                   <strong>{handoff.readyAt ? "Realizada por" : "Asignada a"}</strong> {handoff.cleaner.name}
                 </p>}
               </div>
               <div className="flex flex-wrap items-center gap-1.5 sm:justify-end">
-                {handoff && hasHandoffCleaning(row) ? <CleaningPriority room={handoff} />
+                {handoff && hasHandoffCleaning(row) ? <CleaningPriority room={handoff} date={date} />
                   : row.cleaning && <span className="inline-flex h-5 items-center rounded-full bg-emerald-500/10 px-2 text-[10px] font-bold leading-none text-emerald-400">Limpieza</span>}
                 {handoff?.checkoutAt && !handoff.readyAt && <span className="text-xs font-medium text-[var(--ink-2)]">Salida confirmada</span>}
                 {canChange && <button type="button" disabled={handoffs.saving !== null}

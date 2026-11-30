@@ -116,6 +116,12 @@ export function arrivalLabel(arrival: NonNullable<Turnover["nextArrival"]>, day:
     + arrival.nights + (arrival.nights === 1 ? " noche" : " noches");
 }
 
+export function arrivalOnDate(room: Turnover, date: string) {
+  return room.nextArrival?.date === date ? room.nextArrival : null;
+}
+
+const noSameDayArrival = "Sin ingreso ese día";
+
 export function formatTurnoverCopy(date: string, rows: Turnover[], manualCleanings: ManualCleaning[] = []) {
   const manualLines = manualCleanings.map((item, index) =>
     (index + 1) + ". *" + item.property.name + "* · " + item.time
@@ -129,7 +135,8 @@ export function formatTurnoverCopy(date: string, rows: Turnover[], manualCleanin
         : room.checkoutAt ? "Salida confirmada"
         : room.occupancy === "checkout-pending" ? "Salida prevista " + room.checkOutTime
         : "Limpieza programada";
-      const next = room.nextArrival ? "Próximo ingreso " + arrivalLabel(room.nextArrival, date) : "Sin huésped posterior por ahora";
+      const arrival = arrivalOnDate(room, date);
+      const next = arrival ? "Ingreso " + arrivalLabel(arrival, date) : noSameDayArrival;
       const cleaner = room.cleaner ? (room.readyAt ? " · Realizada por " : " · Asignada a ") + room.cleaner.name : "";
       return (index + 1) + ". *" + room.name + "*: " + status + " · " + next + cleaner;
     }),
@@ -142,12 +149,13 @@ const colors = {
   yellow: "border-amber-500/55 bg-amber-400/14",
   green: "border-emerald-500/55 bg-emerald-500/12",
 };
-export function CleaningPriority({ room }: { room: Turnover }) {
-  const early = room.nextArrival?.arrivalAsap;
-  const color = !room.nextArrival ? "green" : early || room.nextArrival.channel === "airbnb" ? "red" : "yellow";
+export function CleaningPriority({ room, date }: { room: Turnover; date: string }) {
+  const arrival = arrivalOnDate(room, date);
+  const early = arrival?.arrivalAsap;
+  const color = !arrival ? "green" : early || arrival.channel === "airbnb" ? "red" : "yellow";
   return <span className={"inline-flex rounded-full border px-2.5 py-1 text-xs font-semibold text-[var(--ink)] " + colors[color]}>
     {early ? "Prioridad por ingreso temprano" : color === "red" ? "Prioridad Airbnb"
-      : color === "yellow" ? "Prioridad por próximo ingreso" : "Sin huésped posterior por ahora"}
+      : color === "yellow" ? "Prioridad por ingreso" : noSameDayArrival}
   </span>;
 }
 
@@ -161,18 +169,21 @@ export function compareNextArrivals(a: Turnover["nextArrival"], b: Turnover["nex
     || (a?.arrivalAsap && b?.arrivalAsap ? 0 : (a?.time ?? "").localeCompare(b?.time ?? ""));
 }
 
-export function sortCleanings(a: Turnover, b: Turnover) {
+export function sortCleanings(a: Turnover, b: Turnover, date: string) {
+  const aArrival = arrivalOnDate(a, date);
+  const bArrival = arrivalOnDate(b, date);
   return Number(canClean(b)) - Number(canClean(a))
-    || compareNextArrivals(a.nextArrival, b.nextArrival)
-    || Number(b.nextArrival?.channel === "airbnb") - Number(a.nextArrival?.channel === "airbnb")
-    || (a.nextArrival ? b.checkOutTime.localeCompare(a.checkOutTime) : a.checkOutTime.localeCompare(b.checkOutTime))
+    || compareNextArrivals(aArrival, bArrival)
+    || Number(bArrival?.channel === "airbnb") - Number(aArrival?.channel === "airbnb")
+    || (aArrival ? b.checkOutTime.localeCompare(a.checkOutTime) : a.checkOutTime.localeCompare(b.checkOutTime))
     || a.name.localeCompare(b.name, "es");
 }
 
 export function cleaningWindow(row: Turnover, date: string) {
-  if (row.nextArrival?.date !== date || row.nextArrival.arrivalAsap) return null;
+  const arrival = arrivalOnDate(row, date);
+  if (!arrival || arrival.arrivalAsap) return null;
   const minutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
-  const window = minutes(row.nextArrival.time) - minutes(row.checkOutTime);
+  const window = minutes(arrival.time) - minutes(row.checkOutTime);
   if (!Number.isFinite(window)) return null;
   if (window <= 0) return "Sin margen entre la salida y el ingreso previstos";
   const hours = Math.floor(window / 60);
