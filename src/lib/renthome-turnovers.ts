@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { isAdvisoryBookingEvent, isAvailabilityBlockEvent } from "@/lib/calendar-event-kind";
+import { ownerUsePeriods } from "@/lib/date-overrides";
 
 export async function listTurnovers(ownerId: number, date: string, administratorId?: number) {
   const day = new Date(date + "T00:00:00Z");
@@ -23,6 +24,10 @@ export async function listTurnovers(ownerId: number, date: string, administrator
         select: { startDate: true, endDate: true, platform: true, summary: true, uid: true },
       },
       cleaningTurnovers: { where: { date }, select: { checkoutAt: true, readyAt: true } },
+      dateOverrides: {
+        where: { OR: [{ type: "closed" }, { type: "cleaning", date }] },
+        select: { propertyId: true, date: true, type: true, note: true },
+      },
     },
     orderBy: { name: "asc" },
   });
@@ -40,8 +45,13 @@ export async function listTurnovers(ownerId: number, date: string, administrator
       extension: stay.extensionOfId !== null || stay.linkedEventRole === "extension",
     }));
     const stays = [...manual, ...synced];
-    const scheduled = stays.some((stay) => stay.start < date && stay.end === date)
+    const ownerPeriods = ownerUsePeriods(property.dateOverrides);
+    const duringOwnerUse = ownerPeriods.some(({ startDate, endDate }) => startDate <= date && date < endDate);
+    const guestCheckout = stays.some((stay) => stay.start < date && stay.end === date)
       && !stays.some((stay) => (stay.start < date || stay.extension) && stay.end > date);
+    const scheduled = property.dateOverrides.some((override) => override.type === "cleaning")
+      || ownerPeriods.some(({ endDate }) => endDate === date)
+      || (!duringOwnerUse && guestCheckout);
     const turnover = property.cleaningTurnovers[0];
     if (!scheduled && !turnover) return [];
     return [{

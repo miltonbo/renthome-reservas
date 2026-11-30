@@ -50,3 +50,23 @@ export function groupClosedDateOverrides(overrides: ClosedDateOverride[]): Block
   }
   return ranges;
 }
+
+export function groupContinuousClosedDateOverrides(overrides: ClosedDateOverride[]) {
+  const periods: (Omit<BlockedDateRange, "reason"> & { reasons: string[] })[] = [];
+  for (const { reason, ...range } of groupClosedDateOverrides(overrides)) {
+    const previous = periods.at(-1);
+    if (previous?.propertyId === range.propertyId && previous.endDate === range.startDate) {
+      previous.endDate = range.endDate;
+      previous.nights += range.nights;
+      if (!previous.reasons.includes(reason)) previous.reasons.push(reason);
+    } else {
+      periods.push({ ...range, reasons: [reason] });
+    }
+  }
+  return periods;
+}
+
+export function ownerUsePeriods(overrides: ClosedDateOverride[]) {
+  return groupContinuousClosedDateOverrides(overrides).filter(({ reasons }) =>
+    reasons.some((reason) => /\b(?:propietari[oa]s?|dueñ[oa]s?|owner)\b/iu.test(reason)));
+}

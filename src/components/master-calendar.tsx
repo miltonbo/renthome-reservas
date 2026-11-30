@@ -570,11 +570,6 @@ export function MasterCalendar({
                         // A stay occupies nights in [check-in, check-out).
                         // Therefore the check-out date remains visually free,
                         // even though the bar reaches into its morning.
-                        const isOccupiedNight = visibleStays.some((stay) =>
-                          !stay.platform.endsWith("-block") &&
-                          day >= startOfLocalDay(stay.start) &&
-                          day < startOfLocalDay(stay.end),
-                        );
                         const isUnavailableNight = nightUnavailable(property, day);
                         const shadowPrice = shadowPriceMap.get(`${property.id}:${localDateKey(day)}`);
                         const isSelectedNight = quoteSelection?.propertyId === property.id && quoteRange != null && day >= quoteRange.start && day <= quoteRange.end;
@@ -599,17 +594,17 @@ export function MasterCalendar({
                               }
                               tapSelection(property, localDateKey(day));
                             }}
-                            className={`relative h-full shrink-0 touch-pan-x touch-pan-y border-r border-[var(--line)] text-left outline-none transition-colors focus-visible:z-[4] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--brand-orange)] disabled:cursor-default ${isOccupiedNight ? "bg-slate-500/[0.14] shadow-[inset_0_1px_0_rgba(148,163,184,0.12),inset_0_-1px_0_rgba(148,163,184,0.12)]" : "hover:bg-[var(--brand-orange-soft)]"} ${isSelectedNight ? "z-[1] bg-[var(--brand-orange-soft)] shadow-[inset_0_0_0_2px_var(--brand-orange)]" : ""} ${isToday ? "before:absolute before:inset-y-0 before:left-0 before:z-[1] before:w-0.5 before:bg-[var(--brand-orange)]" : ""}`}
+                            className={`relative h-full shrink-0 touch-pan-x touch-pan-y border-r border-[var(--line)] text-left outline-none transition-colors focus-visible:z-[4] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--brand-orange)] disabled:cursor-default ${isUnavailableNight ? "bg-slate-500/[0.14] shadow-[inset_0_1px_0_rgba(148,163,184,0.12),inset_0_-1px_0_rgba(148,163,184,0.12)]" : "hover:bg-[var(--brand-orange-soft)]"} ${isSelectedNight ? "z-[1] bg-[var(--brand-orange-soft)] shadow-[inset_0_0_0_2px_var(--brand-orange)]" : ""} ${isToday ? "before:absolute before:inset-y-0 before:left-0 before:z-[1] before:w-0.5 before:bg-[var(--brand-orange)]" : ""}`}
                             style={{
                               width: DAY_WIDTH,
-                              backgroundImage: weekend && !isOccupiedNight
+                              backgroundImage: weekend && !isUnavailableNight
                                 ? "repeating-linear-gradient(135deg, transparent 0, transparent 6px, rgba(100,116,139,0.09) 6px, rgba(100,116,139,0.09) 7px)"
                                 : undefined,
                             }}
-                            aria-label={shadowPrice?.directBobMinor != null ? `Cotizar ${property.name}, ${localDateKey(day)}, Bs ${Math.round(shadowPrice.directBobMinor / 100)}` : undefined}
-                            title={shadowPrice?.directBobMinor != null ? `Seleccionar para cotizar · Bs ${(shadowPrice.directBobMinor / 100).toFixed(0)} · Piso Bs ${(shadowPrice.floorBobMinor / 100).toFixed(0)}${shadowPrice.reasonSummary ? ` · ${shadowPrice.reasonSummary}` : ""}` : undefined}
+                            aria-label={!isUnavailableNight && shadowPrice?.directBobMinor != null ? `Cotizar ${property.name}, ${localDateKey(day)}, Bs ${Math.round(shadowPrice.directBobMinor / 100)}` : undefined}
+                            title={!isUnavailableNight && shadowPrice?.directBobMinor != null ? `Seleccionar para cotizar · Bs ${(shadowPrice.directBobMinor / 100).toFixed(0)} · Piso Bs ${(shadowPrice.floorBobMinor / 100).toFixed(0)}${shadowPrice.reasonSummary ? ` · ${shadowPrice.reasonSummary}` : ""}` : undefined}
                           >
-                            {!isOccupiedNight && shadowPrice?.directBobMinor != null && (
+                            {!isUnavailableNight && shadowPrice?.directBobMinor != null && (
                               <span className={`absolute inset-x-0 bottom-0.5 z-[1] truncate text-center text-[8px] font-semibold ${isSelectedNight ? "text-[var(--brand-orange)]" : shadowPrice.status === "needs_review" ? "text-amber-600 dark:text-amber-300" : "text-[var(--ink-4)]"}`}>
                                 Bs {Math.round(shadowPrice.directBobMinor / 100)}
                               </span>

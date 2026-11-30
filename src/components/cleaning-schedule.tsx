@@ -7,6 +7,7 @@ import type { Locale } from "@/lib/i18n/translations";
 import type { Property, CalendarLink, DateOverride, Reservation } from "@/lib/types";
 import { bookingWindowCutoff } from "@/lib/types";
 import { toReservationDateInput } from "@/lib/reservation-dates";
+import { ownerUsePeriods } from "@/lib/date-overrides";
 
 interface CopyShape {
   dateLocale: string;
@@ -227,7 +228,7 @@ export interface CleaningDay {
   manualNote?: string;
   movableTo?: string;
   hoursAvailable?: number; // only when meaningful (< 24h, true same-day turnover)
-  isManual?: boolean; // true if created via a "closed" date override
+  isManual?: boolean; // true when the cleaning comes from a date override
   // Context dates that drive the date-specific reason text. Keeping them
   // on the row means formatReason can be a pure function.
   prevEndDate?: string;     // checkout date of prev booking
@@ -869,20 +870,25 @@ export function computeCleaningDays(
 
   // Apply date overrides
   const openDates = new Set(dateOverrides.filter(o => o.type === "open").map(o => o.date));
-  const closedDates = dateOverrides.filter(o => o.type === "closed");
-
-  const filtered = result.filter(d => !openDates.has(d.date));
-
-  for (const o of closedDates) {
-    if (!filtered.some(d => d.date === o.date)) {
+  const ownerPeriods = ownerUsePeriods(dateOverrides);
+  const filtered = result.filter(d => !openDates.has(d.date) &&
+    !ownerPeriods.some(({ startDate, endDate }) => startDate <= d.date && d.date < endDate));
+  const cleaningDates = new Map(ownerPeriods.map(({ endDate }) => [endDate, "Uso del propietario"]));
+  for (const override of dateOverrides) {
+    if (override.type === "cleaning") cleaningDates.set(override.date, override.note);
+  }
+  for (const [date, note] of cleaningDates) {
+    const existing = filtered.findIndex(d => d.date === date);
+    if (filtered[existing]?.type !== "cleaning") {
+      if (existing !== -1) filtered.splice(existing, 1);
       filtered.push({
-        date: o.date,
+        date,
         type: "cleaning",
         property: property.name,
         propertyId: property.id,
         kind: "manual",
         bufferMode: maxBefore === 0 && maxAfter === 0 ? "quick" : "full",
-        manualNote: o.note,
+        manualNote: note,
         isManual: true,
       });
     }

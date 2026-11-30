@@ -5,6 +5,7 @@ import { toReservationDateInput } from "@/lib/reservation-dates";
 import { addDaysStr } from "./utils";
 import type { CalendarEvent, CalendarBar, ConflictInfo } from "./types";
 import { isAvailabilityBlockEvent } from "@/lib/calendar-event-kind";
+import { ownerUsePeriods } from "@/lib/date-overrides";
 import {
   calendarEventIdentity,
   linkedSourcePlatform,
@@ -116,6 +117,7 @@ export function useCalendarData(
     }
     return { openOverrides: open, closedOverrides: closed, cleaningOverrides: cleaning };
   }, [overrides]);
+  const ownerPeriods = useMemo(() => ownerUsePeriods(overrides), [overrides]);
 
   const computed = useMemo(() => {
     const airbnb = new Set<string>();
@@ -586,6 +588,12 @@ export function useCalendarData(
         buffer.add(d);
       }
     }
+    for (const { endDate } of ownerPeriods) {
+      if (property.cleaningEnabled && !openOverrides.has(endDate)) {
+        sameDayCleaning.add(endDate);
+        potential.delete(endDate);
+      }
+    }
     // cleaningOverrides aren't pushed into `buffer` — they get their
     // own dedicated chip via the cleaningOverrides Set, so the host
     // can visually tell their own scheduled cleanings apart from auto
@@ -603,7 +611,7 @@ export function useCalendarData(
       dateToReservation: resMap,
       conflicts: conflictList,
     };
-  }, [syncedEvents, property.reservations, links, property.minNights, property.bookingWindow, property.cleaningEnabled, openOverrides, closedOverrides]);
+  }, [syncedEvents, property.reservations, links, property.minNights, property.bookingWindow, property.cleaningEnabled, openOverrides, closedOverrides, ownerPeriods]);
 
   const bars = useMemo(() => {
     const result: CalendarBar[] = [];

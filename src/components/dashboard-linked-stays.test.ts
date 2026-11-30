@@ -94,14 +94,14 @@ describe("buildUnifiedStays linked source roles", () => {
   it("shows grouped manual blocks with their reason in the master calendar", () => {
     const stays = buildMasterCalendarStays(property([]), [], [
       { id: 1, propertyId: 68, date: "2026-08-24", type: "closed", note: "Mantenimiento", createdAt: "2026-08-01" },
-      { id: 2, propertyId: 68, date: "2026-08-25", type: "closed", note: "Mantenimiento", createdAt: "2026-08-01" },
+      { id: 2, propertyId: 68, date: "2026-08-25", type: "closed", note: "Uso del propietario", createdAt: "2026-08-01" },
     ]);
 
     expect(stays).toEqual([
       expect.objectContaining({
         name: "Noches bloqueadas",
         platform: "deptosbo-block",
-        blockReason: "Mantenimiento",
+        blockReason: "Mantenimiento\nUso del propietario",
       }),
     ]);
     expect(localDate(stays[0].start)).toBe("2026-08-24");

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { CalendarLink, Property, Reservation } from "@/lib/types";
+import type { CalendarLink, DateOverride, Property, Reservation } from "@/lib/types";
 import { computeCleaningDays, toOperationsDateStr } from "./cleaning-schedule";
 
 function reservation(overrides: Partial<Reservation> = {}): Reservation {
@@ -63,6 +63,24 @@ function source(overrides: Record<string, unknown> = {}) {
 }
 
 describe("connected-stay cleaning boundaries", () => {
+  it("schedules one cleaning at the end of consecutive owner-use blocks", () => {
+    const overrides: DateOverride[] = [
+      ["2026-11-28", "closed", "Uso del propietario"],
+      ["2026-11-29", "closed", "Ocupado por el propietario"],
+      ["2026-11-30", "closed", "Uso del propietario"],
+      ["2026-12-01", "closed", "Uso del propietario"],
+      ["2026-12-05", "closed", "Mantenimiento"],
+      ["2026-12-08", "cleaning", "Limpieza programada"],
+    ].map(([date, type, note], index) => ({
+      id: index, propertyId: 68, date, type: type as DateOverride["type"], note, createdAt: date,
+    }));
+    const days = computeCleaningDays(property([]), [], [], overrides);
+    expect(days.map(({ date, manualNote }) => [date, manualNote])).toEqual([
+      ["2026-12-02", "Uso del propietario"],
+      ["2026-12-08", "Limpieza programada"],
+    ]);
+  });
+
   it("uses Bolivia's calendar date before the UTC rollover", () => {
     expect(toOperationsDateStr(new Date("2026-08-25T03:30:00.000Z"))).toBe("2026-08-24");
   });

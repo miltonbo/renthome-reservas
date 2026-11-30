@@ -16,7 +16,7 @@ import { isAdvisoryBookingEvent, isAvailabilityBlockEvent } from "@/lib/calendar
 import { segmentChargeStatus, USD_SETTLEMENT_TOLERANCE_BOB, usdReservationSettlementCheck } from "@/lib/finance";
 import { downloadReservationReceipt } from "@/lib/reservation-receipt";
 import { PaymentReceiptButton } from "@/components/payment-receipt-button";
-import { groupClosedDateOverrides } from "@/lib/date-overrides";
+import { groupContinuousClosedDateOverrides } from "@/lib/date-overrides";
 import { useOfficialExchangeRate } from "@/lib/use-official-exchange-rate";
 import { reservationNights } from "@/lib/reservation-dates";
 
@@ -572,13 +572,13 @@ export function buildMasterCalendarStays(
       platform: `${event.platform}-block`,
     });
   }
-  for (const range of groupClosedDateOverrides(overrides)) {
+  for (const range of groupContinuousClosedDateOverrides(overrides)) {
     stays.push({
       start: reservationLocalDate(range.startDate),
       end: reservationLocalDate(range.endDate),
       name: "Noches bloqueadas",
       platform: "deptosbo-block",
-      blockReason: range.reason,
+      blockReason: range.reasons.join("\n"),
     });
   }
   return stays.sort((a, b) => a.start.getTime() - b.start.getTime());
