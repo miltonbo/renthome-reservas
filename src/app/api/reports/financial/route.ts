@@ -923,12 +923,12 @@ export function buildAdministrationWorkbook(data: AdministrationWorkbookData) {
     { key: "dates", width: 21 },
     { key: "guest", width: 28 },
     { key: "channel", width: 14 },
-    { key: "nights", width: 9 },
+    { key: "nights", width: 12 },
     { key: "paymentUSD", width: 14 },
     { key: "paymentBOB", width: 17 },
     { key: "bookingCommissionBOB", width: 18 },
     { key: "netBookingIncomeBOB", width: 18 },
-    { key: "managementCommissionBOB", width: 19 },
+    { key: "managementCommissionBOB", width: 22 },
     { key: "cleaningBOB", width: 14 },
     { key: "ownerBOB", width: 19 },
     { key: "reason", width: 31 },
@@ -953,20 +953,24 @@ export function buildAdministrationWorkbook(data: AdministrationWorkbookData) {
   sheet.getCell("A4").value = "Tipo de cambio USD/BOB";
   sheet.getCell("B4").value = data.exchangeRate;
   sheet.getCell("B4").numFmt = '"Bs" 0.0000';
-  sheet.getCell("D4").value = "Comisión de administración";
+  sheet.mergeCells("C4:D4");
+  sheet.getCell("C4").value = "Comisión de administración";
   sheet.getCell("E4").value = data.feeBps / 10000;
   sheet.getCell("E4").numFmt = "0.0%";
   sheet.getCell("G4").value = "Comisión Booking";
   sheet.getCell("H4").value = data.bookingCommissionBps / 10000;
   sheet.getCell("H4").numFmt = "0.0%";
-  sheet.getCell("J4").value = "Limpieza por reserva";
+  sheet.mergeCells("I4:J4");
+  sheet.getCell("I4").value = "Limpieza por reserva";
   sheet.getCell("K4").value = data.cleaningFeeBOB;
   sheet.getCell("K4").numFmt = '"Bs" #,##0.00';
-  for (let column = 1; column <= 11; column += 1) sheet.getRow(4).getCell(column).font = { name: "Arial", size: 10, color: { argb: `FF${dark}` } };
-  sheet.getCell("A4").font = { name: "Arial", size: 10, bold: true, color: { argb: `FF${dark}` } };
-  sheet.getCell("D4").font = { name: "Arial", size: 10, bold: true, color: { argb: `FF${dark}` } };
-  sheet.getCell("G4").font = { name: "Arial", size: 10, bold: true, color: { argb: `FF${dark}` } };
-  sheet.getCell("J4").font = { name: "Arial", size: 10, bold: true, color: { argb: `FF${dark}` } };
+  sheet.getRow(4).height = 34;
+  for (const address of ["A4", "B4", "C4", "E4", "G4", "H4", "I4", "K4"]) {
+    const cell = sheet.getCell(address);
+    const isLabel = ["A4", "C4", "G4", "I4"].includes(address);
+    cell.font = { name: "Arial", size: 10, bold: isLabel, color: { argb: `FF${dark}` } };
+    cell.alignment = { vertical: "middle", horizontal: isLabel ? "left" : "center", wrapText: isLabel };
+  }
   sheet.mergeCells("A5:L5");
   sheet.getCell("A5").value = "Los cobros en USD se convierten al tipo de cambio indicado. En Booking se descuenta primero el 15% del pago recibido; la comisión de administración se calcula sobre ese ingreso neto.";
   sheet.getCell("A5").font = { name: "Arial", size: 9, italic: true, color: { argb: "FF647780" } };
@@ -974,7 +978,7 @@ export function buildAdministrationWorkbook(data: AdministrationWorkbookData) {
 
   const headers = ["Fechas", "Huésped / estado", "Canal", "Noches", "Pago USD", "Pago total Bs", "Comisión Booking Bs", "Ingreso neto Booking Bs", "Comisión administración Bs", "Limpieza Bs", "Pago propietario Bs", "Motivo del bloqueo"];
   sheet.getRow(6).values = headers;
-  sheet.getRow(6).height = 34;
+  sheet.getRow(6).height = 46;
   sheet.getRow(6).eachCell((cell) => {
     cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${navy}` } };
     cell.font = { name: "Arial", size: 10, bold: true, color: { argb: "FFFFFFFF" } };
@@ -1062,8 +1066,22 @@ export function buildAdministrationWorkbook(data: AdministrationWorkbookData) {
   sheet.getCell("E4").numFmt = "0.0%";
   sheet.getCell("H4").numFmt = "0.0%";
   sheet.getColumn(4).numFmt = "0";
+  const settlementRow = totalRowNumber + 2;
+  sheet.mergeCells(`H${settlementRow}:J${settlementRow}`);
+  sheet.mergeCells(`K${settlementRow}:L${settlementRow}`);
+  sheet.getRow(settlementRow).height = 34;
+  const settlementLabel = sheet.getCell(`H${settlementRow}`);
+  const settlementAmount = sheet.getCell(`K${settlementRow}`);
+  settlementLabel.value = "Pago final al propietario";
+  settlementAmount.value = { formula: `K${totalRowNumber}`, result: Number(totalRow.getCell(11).result ?? 0) };
+  settlementAmount.numFmt = '"Bs" #,##0.00;[Red]("Bs" #,##0.00);"Bs" 0.00';
+  for (const cell of [settlementLabel, settlementAmount]) {
+    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE2F4F1" } };
+    cell.font = { name: "Arial", size: cell === settlementLabel ? 12 : 14, bold: true, color: { argb: `FF${navy}` } };
+    cell.alignment = { vertical: "middle", horizontal: cell === settlementLabel ? "left" : "right", indent: 1 };
+  }
   if (data.rows.length > 0) sheet.autoFilter = { from: { row: 6, column: 1 }, to: { row: totalRowNumber - 1, column: 12 } };
-  sheet.pageSetup.printArea = `A1:L${totalRowNumber}`;
+  sheet.pageSetup.printArea = `A1:L${settlementRow}`;
   sheet.pageSetup.printTitlesRow = "6:6";
   sheet.headerFooter.oddFooter = "&LDeptosBO&CReporte de administración&RPage &P de &N";
   return workbook;

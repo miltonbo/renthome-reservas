@@ -153,6 +153,13 @@ describe("financial report workbook", () => {
     expect(sheet.getCell("E4").value).toBe(0.15);
     expect(sheet.getCell("E4").numFmt).toBe("0.0%");
     expect(sheet.getCell("H4").value).toBe(0.15);
+    expect(sheet.getCell("A4").alignment.wrapText).toBe(true);
+    expect(sheet.getCell("C4").value).toBe("Comisión de administración");
+    expect(sheet.getCell("D4").master.address).toBe("C4");
+    expect(sheet.getCell("I4").value).toBe("Limpieza por reserva");
+    expect(sheet.getCell("J4").master.address).toBe("I4");
+    expect(sheet.getCell("I6").alignment.wrapText).toBe(true);
+    expect(sheet.getRow(6).height).toBe(46);
     expect(sheet.getCell("F7").value).toMatchObject({ formula: "ROUND(M7+E7*$B$4,2)", result: 560 });
     expect(sheet.getCell("G7").value).toMatchObject({ formula: 'IF(C7="Booking.com",ROUND(F7*$H$4,2),0)' });
     expect(sheet.getCell("I7").value).toMatchObject({ formula: "ROUND(H7*$E$4,2)", result: 84 });
@@ -171,6 +178,10 @@ describe("financial report workbook", () => {
     expect(sheet.getCell("F10").value).toMatchObject({ formula: "SUM(F7:F9)", result: 1149.3 });
     expect(sheet.getCell("G10").value).toMatchObject({ formula: "SUM(G7:G9)", result: 88.4 });
     expect(sheet.getCell("K10").value).toMatchObject({ formula: "SUM(K7:K9)", result: 761.76 });
+    expect(sheet.getCell("H12").value).toBe("Pago final al propietario");
+    expect(sheet.getCell("K12").value).toMatchObject({ formula: "K10", result: 761.76 });
+    expect(sheet.getCell("K12").numFmt).toContain('"Bs"');
+    expect(sheet.pageSetup.printArea).toBe("A1:L12");
     expect(sheet.getCell("A7").fill).not.toEqual(sheet.getCell("A8").fill);
   });
 });
