@@ -113,6 +113,7 @@ export interface Property {
   financialModel?: "operator_split" | "owner_fee";
   managementFeeBps?: number;
   managementFixedFeeMinor?: number;
+  managementLaundryFeeMinor?: number;
   managementFixedFeeCurrency?: "BOB" | "USD";
   managementBeneficiary?: "deysi" | "milton";
   bookingCommissionPayer?: "operator" | "owner" | "deysi" | "milton";

@@ -12,6 +12,7 @@ import { Dashboard } from "@/components/dashboard";
 import { PropertyCalendar } from "@/components/property-calendar";
 import { PropertyCleaningView } from "@/components/property-cleaning-view";
 import { GlobalCleaningView } from "@/components/global-cleaning-view";
+import { PropertyAdministrationPanel } from "@/components/property-administration-panel";
 import { SyncSettings } from "@/components/sync-settings";
 import { GuestFormPage } from "@/components/guest-form-page";
 import { TasksPanel } from "@/components/tasks-panel";
@@ -448,6 +449,13 @@ function AppContent({
           );
         case "sync":
           return (
+            <div className="space-y-4">
+              {(isSuperAdmin || selectedProperty.financialModel === "owner_fee") && <PropertyAdministrationPanel
+                key={selectedProperty.id}
+                property={selectedProperty}
+                editable={isSuperAdmin || selectedProperty.userId === user.userId}
+                onSaved={fetchProperties}
+              />}
             <SyncSettings
               key={`sync-${selectedProperty.id}`}
               propertyId={selectedProperty.id}
@@ -462,6 +470,7 @@ function AppContent({
               onUpdateProperty={handleUpdateProperty}
               onDeleteProperty={handleDeleteProperty}
             />
+            </div>
           );
         case "guest-form":
           return (

@@ -515,6 +515,17 @@ CREATE INDEX IF NOT EXISTS "Feedback_userId_idx" ON "Feedback"("userId");
       // Table/index already exists
     }
   }
+  await prisma.$transaction(async (db) => {
+    const columns = await db.$queryRawUnsafe<Array<{ name: string }>>(`PRAGMA table_info("Property")`);
+    if (columns.some((column) => column.name === "managementLaundryFeeMinor")) return;
+    await db.$executeRawUnsafe(`ALTER TABLE "Property" ADD COLUMN "managementLaundryFeeMinor" INTEGER NOT NULL DEFAULT 0`);
+    await db.$executeRawUnsafe(`
+      UPDATE "Property" SET "managementBeneficiary" = 'milton'
+      WHERE lower(trim("name")) = 'uptown nuu 10d' AND "financialModel" = 'owner_fee'
+        AND "financialOperator" = 'milton' AND "managementBeneficiary" = 'deysi'
+        AND "managementFeeBps" = 1500 AND "managementFixedFeeMinor" = 7000
+    `);
+  });
   // Current RentHome operating responsibility. Stored on Property so the
   // rule remains editable instead of being hard-coded in reconciliation.
   await prisma.$executeRawUnsafe(`
@@ -532,7 +543,7 @@ CREATE INDEX IF NOT EXISTS "Feedback_userId_idx" ON "Feedback"("userId");
         "managementFixedFeeCurrency" = 'BOB',
         "managementBeneficiary" = 'deysi',
         "bookingCommissionPayer" = 'owner'
-    WHERE lower("name") = 'luxe suites 113'
+    WHERE lower("name") = 'luxe suites 113' AND "financialModel" = 'operator_split'
   `);
   await prisma.$executeRawUnsafe(`
     UPDATE "BookingCommission" SET "liablePerson" = 'owner'

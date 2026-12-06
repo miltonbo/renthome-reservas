@@ -137,6 +137,8 @@ describe("financial report workbook", () => {
       feeBps: 1500,
       bookingCommissionBps: 1500,
       cleaningFeeBOB: 70,
+      administrator: "milton",
+      checkouts: [{ id: 1, date: "2026-09-10" }, { id: 2, date: "2026-09-21" }],
       exchangeRate: 6.96,
       rows: [
         { id: 1, checkIn: "2026-09-08", checkOut: "2026-09-10", guest: "Francisco", channel: "direct", nights: 2, receivedBOB: 560, receivedUSD: 0 },
@@ -156,7 +158,7 @@ describe("financial report workbook", () => {
     expect(sheet.getCell("A4").alignment.wrapText).toBe(true);
     expect(sheet.getCell("C4").value).toBe("Comisión de administración");
     expect(sheet.getCell("D4").master.address).toBe("C4");
-    expect(sheet.getCell("I4").value).toBe("Limpieza por reserva");
+    expect(sheet.getCell("I4").value).toBe("Servicios por salida final");
     expect(sheet.getCell("J4").master.address).toBe("I4");
     expect(sheet.getCell("I6").alignment.wrapText).toBe(true);
     expect(sheet.getRow(6).height).toBe(46);

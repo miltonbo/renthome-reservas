@@ -30,6 +30,25 @@ export async function PATCH(
     if (body.bookingWindow !== undefined) data.bookingWindow = body.bookingWindow;
     if (body.cleaningEnabled !== undefined) data.cleaningEnabled = !!body.cleaningEnabled;
     if (body.isPaused !== undefined) data.isPaused = !!body.isPaused;
+    if (body.administration !== undefined) {
+      if (session.role !== "superadmin" && !(await isPropertyOwner(numId, session.userId))) {
+        return NextResponse.json({ error: "Solo el titular de la cuenta puede modificar el contrato." }, { status: 403 });
+      }
+      const { beneficiary, feeBps, cleaningMinor, cleaningCurrency, laundryMinor } = body.administration ?? {};
+      const validAmount = (amount: number) => Number.isInteger(amount) && amount >= 0 && amount <= 2_147_483_647;
+      if (!["milton", "deysi"].includes(beneficiary) || !validAmount(feeBps) || feeBps > 10_000 ||
+          !validAmount(cleaningMinor) || !validAmount(laundryMinor) || !["BOB", "USD"].includes(cleaningCurrency)) {
+        return NextResponse.json({ error: "Revisa el administrador, el porcentaje y los importes del contrato." }, { status: 400 });
+      }
+      Object.assign(data, {
+        financialModel: "owner_fee",
+        managementBeneficiary: beneficiary,
+        managementFeeBps: feeBps,
+        managementFixedFeeMinor: cleaningMinor,
+        managementFixedFeeCurrency: cleaningCurrency,
+        managementLaundryFeeMinor: laundryMinor,
+      });
+    }
 
     const property = await prisma.property.update({
       where: { id: numId },

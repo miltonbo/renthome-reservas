@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSession } from "@/lib/auth";
+import { loadAdministrationCheckouts } from "@/lib/administration";
 import { prisma } from "@/lib/prisma";
 import { listAccessiblePropertyIds } from "@/lib/ownership";
 import { bookingCommission, bookingCommissionLiability, financialAllocations, reconciliableMovementAmounts, segmentReconciliationStatus } from "@/lib/finance";
@@ -91,14 +92,22 @@ export async function GET(request: NextRequest) {
   const blank = () => ({ BOB: 0, USD: 0 });
   const held: Record<Person, Record<Currency, number>> = { deysi: blank(), milton: blank() };
   const entitled: Record<Person, Record<Currency, number>> = { deysi: blank(), milton: blank() };
-  const fixedFeePolicies = new Map<number, { financialOperator: string; financialModel: string; managementFeeBps: number; managementFixedFeeMinor: number; managementFixedFeeCurrency: string; managementBeneficiary: string }>();
+  const contracts = await prisma.property.findMany({
+    where: { id: { in: propertyIds }, financialModel: "owner_fee" },
+    select: { id: true, managementBeneficiary: true, managementFixedFeeMinor: true, managementFixedFeeCurrency: true, managementLaundryFeeMinor: true },
+  });
+  const serviceCheckouts = await loadAdministrationCheckouts(contracts.map(({ id }) => id), start, end);
+  const ownerPayable = { deysi: blank(), milton: blank() };
   for (const movement of eligibleMovements) {
     const currency = movement.currency as Currency;
     if (!currencies.includes(currency)) continue;
     const effectiveAmount = effectiveAmounts.get(movement.id) || 0;
     const allocationPolicy = movement.property;
     const policyAllocations = financialAllocations(effectiveAmount, allocationPolicy);
-    if (effectiveAmount > 0 && allocationPolicy.financialModel === "owner_fee") fixedFeePolicies.set(movement.reservationId, allocationPolicy);
+    if (allocationPolicy.financialModel === "owner_fee") {
+      const administrator = allocationPolicy.managementBeneficiary === "milton" ? "milton" : "deysi";
+      ownerPayable[administrator][currency] += effectiveAmount - policyAllocations.reduce((sum, allocation) => sum + allocation.amountMinor, 0);
+    }
     if (movement.paymentMethod === "airbnb") {
       if (movement.property.financialModel === "owner_fee") {
         const receiver: Person = movement.property.managementBeneficiary === "milton" ? "milton" : "deysi";
@@ -115,10 +124,16 @@ export async function GET(request: NextRequest) {
     for (const allocation of policyAllocations) entitled[allocation.person][currency] += allocation.amountMinor;
   }
 
-  for (const [, policy] of fixedFeePolicies) {
-    const beneficiary: Person = policy.managementBeneficiary === "milton" ? "milton" : "deysi";
-    const currency: Currency = policy.managementFixedFeeCurrency === "USD" ? "USD" : "BOB";
-    entitled[beneficiary][currency] += policy.managementFixedFeeMinor || 0;
+  const contractsById = new Map(contracts.map((policy) => [policy.id, policy]));
+  for (const checkout of serviceCheckouts) {
+    const policy = contractsById.get(checkout.propertyId);
+    if (!policy) continue;
+    const administrator = policy.managementBeneficiary === "milton" ? "milton" : "deysi";
+    const currency = policy.managementFixedFeeCurrency === "USD" ? "USD" : "BOB";
+    entitled[administrator][currency] += policy.managementFixedFeeMinor;
+    entitled[administrator].BOB += policy.managementLaundryFeeMinor;
+    ownerPayable[administrator][currency] -= policy.managementFixedFeeMinor;
+    ownerPayable[administrator].BOB -= policy.managementLaundryFeeMinor;
   }
 
   // Booking commissions are reported separately. They never reduce the gross
@@ -144,14 +159,15 @@ export async function GET(request: NextRequest) {
 
   const transfers: Array<{ from: Person | "owner"; to: Person | "owner"; currency: Currency; amountMinor: number }> = [];
   for (const currency of currencies) {
-    let deysiBalance = held.deysi[currency] - entitled.deysi[currency];
-    let miltonBalance = held.milton[currency] - entitled.milton[currency];
+    let deysiBalance = held.deysi[currency] - entitled.deysi[currency] - ownerPayable.deysi[currency];
+    let miltonBalance = held.milton[currency] - entitled.milton[currency] - ownerPayable.milton[currency];
     if (deysiBalance > 0 && miltonBalance < 0) { const amount = Math.min(deysiBalance, -miltonBalance); transfers.push({ from: "deysi", to: "milton", currency, amountMinor: amount }); deysiBalance -= amount; miltonBalance += amount; }
     if (miltonBalance > 0 && deysiBalance < 0) { const amount = Math.min(miltonBalance, -deysiBalance); transfers.push({ from: "milton", to: "deysi", currency, amountMinor: amount }); miltonBalance -= amount; deysiBalance += amount; }
-    if (deysiBalance > 0) transfers.push({ from: "deysi", to: "owner", currency, amountMinor: deysiBalance });
-    if (miltonBalance > 0) transfers.push({ from: "milton", to: "owner", currency, amountMinor: miltonBalance });
-    if (deysiBalance < 0) transfers.push({ from: "owner", to: "deysi", currency, amountMinor: -deysiBalance });
-    if (miltonBalance < 0) transfers.push({ from: "owner", to: "milton", currency, amountMinor: -miltonBalance });
+    for (const person of people) {
+      const due = ownerPayable[person][currency];
+      if (due > 0) transfers.push({ from: person, to: "owner", currency, amountMinor: due });
+      if (due < 0) transfers.push({ from: "owner", to: person, currency, amountMinor: -due });
+    }
   }
   return NextResponse.json({ month, held, entitled, transfers, commissions, commissionReimbursements, movements, excess, observations });
 }

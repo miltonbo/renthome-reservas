@@ -4,6 +4,7 @@ import { getSession } from "@/lib/auth";
 import { listAccessiblePropertyIds } from "@/lib/ownership";
 import { prisma } from "@/lib/prisma";
 import { bookingCommission, bookingCommissionLiability, financialAllocations, reconciliableMovementAmounts, segmentReconciliationStatus } from "@/lib/finance";
+import { loadAdministrationCheckouts } from "@/lib/administration";
 import { groupClosedDateOverrides } from "@/lib/date-overrides";
 
 export const dynamic = "force-dynamic";
@@ -171,7 +172,7 @@ export async function GET(request: NextRequest) {
   if (requestedPropertyId && !propertyIds.includes(requestedPropertyId)) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
   const [properties, reservations, movements, calendarEvents, dateOverrides] = await Promise.all([
-    prisma.property.findMany({ where: { id: { in: propertyIds } }, select: { id: true, name: true, financialOperator: true, financialModel: true, managementFeeBps: true, managementFixedFeeMinor: true, managementFixedFeeCurrency: true, managementBeneficiary: true, bookingCommissionPayer: true }, orderBy: { name: "asc" } }),
+    prisma.property.findMany({ where: { id: { in: propertyIds } }, select: { id: true, name: true, financialOperator: true, financialModel: true, managementFeeBps: true, managementFixedFeeMinor: true, managementLaundryFeeMinor: true, managementFixedFeeCurrency: true, managementBeneficiary: true, bookingCommissionPayer: true }, orderBy: { name: "asc" } }),
     prisma.reservation.findMany({
       where: financialReservationPeriodWhere(propertyIds, period.from, period.toExclusive),
       include: { property: { select: { id: true, name: true, financialOperator: true, bookingCommissionPayer: true } }, bookingOriginalProperty: { select: { id: true, name: true, financialOperator: true, bookingCommissionPayer: true } }, moneyMovements: true, bookingCommission: true },
@@ -256,7 +257,10 @@ export async function GET(request: NextRequest) {
   // fee, but must receive and safeguard 100% of the collection before paying
   // the owner outside the Deysi/Milton reconciliation.
   const custodyEntitled: Record<Person, Record<Currency, number>> = { deysi: blankCurrency(), milton: blankCurrency() };
-  const fixedFeePolicies = new Map<number, { financialOperator: string; financialModel: string; managementFeeBps: number; managementFixedFeeMinor: number; managementFixedFeeCurrency: string; managementBeneficiary: string }>();
+  const contracts = properties.filter((property) => property.financialModel === "owner_fee");
+  const serviceCheckouts = await loadAdministrationCheckouts(contracts.map(({ id }) => id), period.from, period.toExclusive);
+  const checkoutCount = new Map<number, number>();
+  for (const checkout of serviceCheckouts) checkoutCount.set(checkout.propertyId, (checkoutCount.get(checkout.propertyId) || 0) + 1);
   for (const movement of eligibleMovements) {
     const currency = asCurrency(movement.currency);
     const effectiveAmount = effectiveAmounts.get(movement.id) || 0;
@@ -268,7 +272,6 @@ export async function GET(request: NextRequest) {
     } else {
       for (const allocation of policyAllocations) custodyEntitled[allocation.person][currency] += allocation.amountMinor;
     }
-    if (effectiveAmount > 0 && allocationPolicy.financialModel === "owner_fee") fixedFeePolicies.set(movement.reservationId, allocationPolicy);
     if (movement.paymentMethod === "airbnb") {
       if (movement.property.financialModel === "owner_fee") {
         const receiver: Person = movement.property.managementBeneficiary === "milton" ? "milton" : "deysi";
@@ -285,9 +288,11 @@ export async function GET(request: NextRequest) {
     }
   }
 
-  for (const [, policy] of fixedFeePolicies) {
+  for (const policy of contracts) {
+    const count = checkoutCount.get(policy.id) || 0;
     const beneficiary: Person = policy.managementBeneficiary === "milton" ? "milton" : "deysi";
-    entitled[beneficiary][asCurrency(policy.managementFixedFeeCurrency)] += policy.managementFixedFeeMinor || 0;
+    entitled[beneficiary][asCurrency(policy.managementFixedFeeCurrency)] += count * policy.managementFixedFeeMinor;
+    entitled[beneficiary].BOB += count * policy.managementLaundryFeeMinor;
   }
 
   // Booking commissions have their own reconciliation. They are calculated
@@ -410,23 +415,23 @@ export async function GET(request: NextRequest) {
     deysi: properties.filter((property) => property.financialModel !== "owner_fee" && property.financialOperator === "deysi").map((property) => property.name),
     milton: properties.filter((property) => property.financialModel !== "owner_fee" && property.financialOperator !== "deysi").map((property) => property.name),
   };
-  const ownerFeeProperties = properties.filter((property) => property.financialModel === "owner_fee").map((property) => ({ name: property.name, feeBps: property.managementFeeBps, fixedFeeMinor: property.managementFixedFeeMinor, fixedFeeCurrency: asCurrency(property.managementFixedFeeCurrency), beneficiary: property.managementBeneficiary }));
-  const ownerSettlements = properties.filter((property) => property.financialModel === "owner_fee").map((property) => {
+  const ownerFeeProperties = contracts.map((property) => ({ name: property.name, feeBps: property.managementFeeBps, fixedFeeMinor: property.managementFixedFeeMinor, laundryFeeMinor: property.managementLaundryFeeMinor, fixedFeeCurrency: asCurrency(property.managementFixedFeeCurrency), beneficiary: property.managementBeneficiary }));
+  const ownerSettlements = contracts.map((property) => {
     const propertyMovements = eligibleMovements.filter((movement) => movement.propertyId === property.id);
     const gross = blankCurrency();
     const management = blankCurrency();
     const payable = blankCurrency();
-    const reservationIds = new Set<number>();
     for (const movement of propertyMovements) {
       const currency = asCurrency(movement.currency);
       const amount = effectiveAmounts.get(movement.id) || 0;
       gross[currency] += amount;
       management[currency] += financialAllocations(amount, property).reduce((sum, allocation) => sum + allocation.amountMinor, 0);
-      if (amount > 0) reservationIds.add(movement.reservationId);
     }
-    management[asCurrency(property.managementFixedFeeCurrency)] += reservationIds.size * (property.managementFixedFeeMinor || 0);
+    const checkoutServices = checkoutCount.get(property.id) || 0;
+    management[asCurrency(property.managementFixedFeeCurrency)] += checkoutServices * property.managementFixedFeeMinor;
+    management.BOB += checkoutServices * property.managementLaundryFeeMinor;
     for (const currency of currencies) payable[currency] = gross[currency] - management[currency];
-    return { propertyId: property.id, property: property.name, gross, management, payable, reservationsWithFixedFee: reservationIds.size };
+    return { propertyId: property.id, property: property.name, gross, management, payable, administrator: property.managementBeneficiary, checkoutServices };
   });
   const propertyNames = new Map(properties.map((property) => [property.id, property.name]));
   const blockedPeriods: BlockedPeriod[] = groupClosedDateOverrides(dateOverrides).map((range) => ({
@@ -488,6 +493,11 @@ export async function GET(request: NextRequest) {
       cleaningFeeBOB: property.managementFixedFeeCurrency === "BOB" ? property.managementFixedFeeMinor / 100 : 0,
       exchangeRate,
       rows,
+      administrator: property.managementBeneficiary,
+      cleaningFeeUSD: property.managementFixedFeeCurrency === "USD" ? property.managementFixedFeeMinor / 100 : 0,
+      laundryFeeBOB: property.managementLaundryFeeMinor / 100,
+      checkouts: serviceCheckouts.filter((checkout) => checkout.propertyId === property.id)
+        .map((checkout) => ({ id: checkout.id, date: dateKey(checkout.checkOut) })),
     });
     const buffer = await workbook.xlsx.writeBuffer();
     const propertySlug = property.name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
@@ -530,6 +540,8 @@ type FinancialWorkbookData = {
   commissions: Record<Person | "owner", Record<Currency, number>>;
   ownerSettlements: Array<{
     property: string;
+    administrator?: string;
+    checkoutServices?: number;
     gross: Record<Currency, number>;
     management: Record<Currency, number>;
     payable: Record<Currency, number>;
@@ -826,15 +838,16 @@ export function buildFinancialWorkbook(data: FinancialWorkbookData, movements: F
     managementRow += 2;
     setSection(management, managementRow, "CONTRATOS CON PROPIETARIO", 10);
     managementRow += 1;
-    setHeader(management, managementRow, ["Departamento", "Cobrado Bs", "Cobrado USD", "Administración Bs", "Administración USD", "Pago propietario Bs", "Pago propietario USD"]);
+    setHeader(management, managementRow, ["Departamento", "Cobrado Bs", "Cobrado USD", "Administración Bs", "Administración USD", "Pago propietario Bs", "Pago propietario USD", "Administrador", "Limpiezas"]);
     const ownerStart = managementRow + 1;
     for (const settlement of data.ownerSettlements) management.getRow(++managementRow).values = [
       settlement.property,
       settlement.gross.BOB / 100, settlement.gross.USD / 100,
       settlement.management.BOB / 100, settlement.management.USD / 100,
       settlement.payable.BOB / 100, settlement.payable.USD / 100,
+      settlement.administrator === "milton" ? "Milton" : settlement.administrator === "deysi" ? "Deysi" : "", settlement.checkoutServices,
     ];
-    stripeRows(management, ownerStart, managementRow, 7);
+    stripeRows(management, ownerStart, managementRow, 9);
     formatRange(management, ownerStart, managementRow, [2, 4, 6], '"Bs" #,##0.00');
     formatRange(management, ownerStart, managementRow, [3, 5, 7], '"USD" #,##0.00');
   }
@@ -893,6 +906,10 @@ type AdministrationWorkbookData = {
   feeBps: number;
   bookingCommissionBps: number;
   cleaningFeeBOB: number;
+  cleaningFeeUSD?: number;
+  laundryFeeBOB?: number;
+  administrator?: string;
+  checkouts?: Array<{ id: number; date: string }>;
   exchangeRate: number;
   rows: Array<{
     id: number;
@@ -933,6 +950,7 @@ export function buildAdministrationWorkbook(data: AdministrationWorkbookData) {
     { key: "ownerBOB", width: 19 },
     { key: "reason", width: 31 },
     { key: "sourceBOB", width: 2, hidden: true },
+    { key: "checkoutService", width: 2, hidden: true },
   ];
 
   const navy = "10252E";
@@ -948,7 +966,11 @@ export function buildAdministrationWorkbook(data: AdministrationWorkbookData) {
   sheet.getCell("A2").alignment = { vertical: "middle", horizontal: "left" };
   sheet.getRow(2).height = 26;
   sheet.mergeCells("A3:L3");
-  sheet.getCell("A3").value = `Período: ${data.period.from} al ${data.period.to}`;
+  const administrator = data.administrator === "milton" ? "Milton" : data.administrator === "deysi" ? "Deysi" : "";
+  const formatRate = (value: number) => value.toLocaleString("es-BO", { maximumFractionDigits: 2 });
+  const cleaningRate = data.cleaningFeeUSD ? `USD ${formatRate(data.cleaningFeeUSD)}` : `Bs ${formatRate(data.cleaningFeeBOB)}`;
+  const serviceTerms = administrator ? ` · Administrador: ${administrator} · Limpieza: ${cleaningRate} · Lavandería adicional: Bs ${formatRate(data.laundryFeeBOB ?? 0)}` : "";
+  sheet.getCell("A3").value = `Período: ${data.period.from} al ${data.period.to}${serviceTerms}`;
   sheet.getCell("A3").font = { name: "Arial", size: 10, italic: true, color: { argb: "FF647780" } };
   sheet.getCell("A4").value = "Tipo de cambio USD/BOB";
   sheet.getCell("B4").value = data.exchangeRate;
@@ -961,8 +983,11 @@ export function buildAdministrationWorkbook(data: AdministrationWorkbookData) {
   sheet.getCell("H4").value = data.bookingCommissionBps / 10000;
   sheet.getCell("H4").numFmt = "0.0%";
   sheet.mergeCells("I4:J4");
-  sheet.getCell("I4").value = "Limpieza por reserva";
-  sheet.getCell("K4").value = data.cleaningFeeBOB;
+  sheet.getCell("I4").value = "Servicios por salida final";
+  const fixedServiceBOB = Math.round((data.cleaningFeeBOB + (data.laundryFeeBOB ?? 0) + (data.cleaningFeeUSD ?? 0) * data.exchangeRate) * 100) / 100;
+  sheet.getCell("K4").value = data.cleaningFeeUSD
+    ? { formula: `ROUND(${data.cleaningFeeBOB + (data.laundryFeeBOB ?? 0)}+${data.cleaningFeeUSD}*$B$4,2)`, result: fixedServiceBOB }
+    : fixedServiceBOB;
   sheet.getCell("K4").numFmt = '"Bs" #,##0.00';
   sheet.getRow(4).height = 34;
   for (const address of ["A4", "B4", "C4", "E4", "G4", "H4", "I4", "K4"]) {
@@ -976,7 +1001,7 @@ export function buildAdministrationWorkbook(data: AdministrationWorkbookData) {
   sheet.getCell("A5").font = { name: "Arial", size: 9, italic: true, color: { argb: "FF647780" } };
   sheet.getCell("A5").alignment = { vertical: "middle", horizontal: "left" };
 
-  const headers = ["Fechas", "Huésped / estado", "Canal", "Noches", "Pago USD", "Pago total Bs", "Comisión Booking Bs", "Ingreso neto Booking Bs", "Comisión administración Bs", "Limpieza Bs", "Pago propietario Bs", "Motivo del bloqueo"];
+  const headers = ["Fechas", "Huésped / estado", "Canal", "Noches", "Pago USD", "Pago total Bs", "Comisión Booking Bs", "Ingreso neto Booking Bs", "Comisión administración Bs", "Limpieza y lavandería Bs", "Pago propietario Bs", "Motivo del bloqueo"];
   sheet.getRow(6).values = headers;
   sheet.getRow(6).height = 46;
   sheet.getRow(6).eachCell((cell) => {
@@ -991,9 +1016,17 @@ export function buildAdministrationWorkbook(data: AdministrationWorkbookData) {
   // point represents values such as 88.395 a fraction below the half-cent,
   // which would otherwise display 88.39 until Excel recalculates the file.
   const roundMoney = (value: number) => Math.round((value + 1e-9) * 100) / 100;
-  for (const [index, item] of data.rows.entries()) {
+  const checkoutIds = new Set((data.checkouts ?? []).map(({ id }) => id));
+  const includedIds = new Set(data.rows.map(({ id }) => id));
+  const serviceRows = (data.checkouts ?? []).filter(({ id }) => !includedIds.has(id)).map(({ id, date }) => ({
+    id, checkIn: date, checkOut: date, guest: "Limpieza de salida", channel: "Servicio",
+    nights: 0, receivedBOB: 0, receivedUSD: 0, reason: "", blocked: false,
+  }));
+  const rows = [...data.rows, ...serviceRows].sort((a, b) => a.checkIn.localeCompare(b.checkIn) || a.checkOut.localeCompare(b.checkOut));
+  for (const [index, item] of rows.entries()) {
     const rowNumber = firstDataRow + index;
     const row = sheet.getRow(rowNumber);
+    const hasCheckoutService = checkoutIds.has(item.id);
     row.values = [
       `${item.checkIn.slice(8, 10)}/${item.checkIn.slice(5, 7)} al ${item.checkOut.slice(8, 10)}/${item.checkOut.slice(5, 7)}`,
       item.guest,
@@ -1008,17 +1041,18 @@ export function buildAdministrationWorkbook(data: AdministrationWorkbookData) {
       null,
       item.reason || null,
       item.receivedBOB || null,
+      hasCheckoutService ? 1 : null,
     ];
     const totalBOB = roundMoney(item.receivedBOB + item.receivedUSD * data.exchangeRate);
     const bookingCommissionBOB = item.channel === "booking" ? roundMoney(totalBOB * data.bookingCommissionBps / 10000) : 0;
     const netBookingIncomeBOB = roundMoney(totalBOB - bookingCommissionBOB);
     const managementCommissionBOB = roundMoney(netBookingIncomeBOB * data.feeBps / 10000);
-    const cleaningBOB = netBookingIncomeBOB > 0 ? data.cleaningFeeBOB : 0;
+    const cleaningBOB = hasCheckoutService ? fixedServiceBOB : 0;
     row.getCell(6).value = { formula: `ROUND(M${rowNumber}+E${rowNumber}*$B$4,2)`, result: totalBOB };
     row.getCell(7).value = { formula: `IF(C${rowNumber}="Booking.com",ROUND(F${rowNumber}*$H$4,2),0)`, result: bookingCommissionBOB };
     row.getCell(8).value = { formula: `F${rowNumber}-G${rowNumber}`, result: netBookingIncomeBOB };
     row.getCell(9).value = { formula: `ROUND(H${rowNumber}*$E$4,2)`, result: managementCommissionBOB };
-    row.getCell(10).value = { formula: `IF(H${rowNumber}>0,$K$4,0)`, result: cleaningBOB };
+    row.getCell(10).value = { formula: `IF(N${rowNumber}=1,$K$4,0)`, result: cleaningBOB };
     row.getCell(11).value = { formula: `H${rowNumber}-I${rowNumber}-J${rowNumber}`, result: roundMoney(netBookingIncomeBOB - managementCommissionBOB - cleaningBOB) };
     row.height = 22;
     row.eachCell({ includeEmpty: true }, (cell, columnNumber) => {
@@ -1037,14 +1071,14 @@ export function buildAdministrationWorkbook(data: AdministrationWorkbookData) {
     }
   }
 
-  const totalRowNumber = firstDataRow + data.rows.length;
+  const totalRowNumber = firstDataRow + rows.length;
   const totalRow = sheet.getRow(totalRowNumber);
   totalRow.getCell(1).value = "TOTALES";
-  if (data.rows.length > 0) {
-    totalRow.getCell(4).value = { formula: `SUM(D${firstDataRow}:D${totalRowNumber - 1})`, result: data.rows.reduce((sum, item) => sum + item.nights, 0) };
+  if (rows.length > 0) {
+    totalRow.getCell(4).value = { formula: `SUM(D${firstDataRow}:D${totalRowNumber - 1})`, result: rows.reduce((sum, item) => sum + item.nights, 0) };
     for (let column = 5; column <= 11; column += 1) {
       const letter = sheet.getColumn(column).letter;
-      const result = data.rows.reduce((sum, _item, index) => sum + Number(sheet.getRow(firstDataRow + index).getCell(column).result || 0), 0);
+      const result = rows.reduce((sum, _item, index) => sum + Number(sheet.getRow(firstDataRow + index).getCell(column).result || 0), 0);
       totalRow.getCell(column).value = { formula: `SUM(${letter}${firstDataRow}:${letter}${totalRowNumber - 1})`, result: roundMoney(result) };
     }
   } else {
@@ -1080,7 +1114,7 @@ export function buildAdministrationWorkbook(data: AdministrationWorkbookData) {
     cell.font = { name: "Arial", size: cell === settlementLabel ? 12 : 14, bold: true, color: { argb: `FF${navy}` } };
     cell.alignment = { vertical: "middle", horizontal: cell === settlementLabel ? "left" : "right", indent: 1 };
   }
-  if (data.rows.length > 0) sheet.autoFilter = { from: { row: 6, column: 1 }, to: { row: totalRowNumber - 1, column: 12 } };
+  if (rows.length > 0) sheet.autoFilter = { from: { row: 6, column: 1 }, to: { row: totalRowNumber - 1, column: 12 } };
   sheet.pageSetup.printArea = `A1:L${settlementRow}`;
   sheet.pageSetup.printTitlesRow = "6:6";
   sheet.headerFooter.oddFooter = "&LDeptosBO&CReporte de administración&RPage &P de &N";

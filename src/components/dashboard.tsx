@@ -730,7 +730,7 @@ export function Dashboard({
   const [movementType, setMovementType] = useState<"lodging" | "additional">("lodging");
   const [movementMethod, setMovementMethod] = useState("qr");
   const [movementCurrency, setMovementCurrency] = useState<"BOB" | "USD">("BOB");
-  const [movementReceiver, setMovementReceiver] = useState<"deysi" | "milton">("deysi");
+  const [movementRecipient, setMovementRecipient] = useState<{ reservationId: number | null; person: "deysi" | "milton" } | null>(null);
   const [movementNote, setMovementNote] = useState("");
   const [savingMovement, setSavingMovement] = useState(false);
   const [deletingMovementId, setDeletingMovementId] = useState<number | null>(null);
@@ -1466,6 +1466,9 @@ export function Dashboard({
       selectMovementMethod("qr");
     }
   }, [inspectedContext, movementMethod]);
+
+  const movementReceiver = movementRecipient?.reservationId === inspectedReservationId ? movementRecipient.person
+    : inspectedContext?.property.financialModel === "owner_fee" && inspectedContext.property.managementBeneficiary === "milton" ? "milton" : "deysi";
 
   const saveAdditionalIncome = async (reservationId: number) => {
     const amount = Number(movementAmount);
@@ -2430,7 +2433,7 @@ export function Dashboard({
                 <select aria-label="Concepto del pago" disabled={movementMethod === "airbnb"} value={movementType} onChange={(e) => setMovementType(e.target.value as typeof movementType)} className="col-span-2 h-9 rounded-lg border border-[var(--line-2)] bg-[var(--bg-2)] px-2 text-xs disabled:opacity-70"><option value="lodging">Hospedaje</option><option value="additional">Ingreso adicional</option></select>
                 <select aria-label="Método de pago" value={movementMethod} onChange={(e) => selectMovementMethod(e.target.value)} className="h-9 rounded-lg border border-[var(--line-2)] bg-[var(--bg-2)] px-2 text-xs"><option value="qr">QR</option><option value="cash">Efectivo</option>{inspectedContext.selected.platform === "airbnb" && <option value="airbnb">Airbnb</option>}<option value="takenos">Takenos</option><option value="qpos">QPos</option><option value="binance">Binance</option><option value="transfer">Transferencia</option><option value="sepa">SEPA</option></select>
                 <div className="flex"><select aria-label="Moneda del ingreso" disabled={movementMethod !== "cash"} value={movementCurrency} onChange={(e) => setMovementCurrency(e.target.value as "BOB" | "USD")} className="h-9 rounded-l-lg border border-r-0 border-[var(--line-2)] bg-[var(--bg-2)] px-2 text-xs disabled:opacity-70"><option value="BOB">Bs</option><option value="USD">USD</option></select><input aria-label="Monto recibido" type="number" min="0.01" step="0.01" value={movementAmount} onChange={(e) => setMovementAmount(e.target.value)} className="h-9 min-w-0 flex-1 rounded-r-lg border border-[var(--line-2)] bg-[var(--bg-2)] px-2 text-xs" placeholder="Monto" /></div>
-                {movementMethod === "airbnb" ? <div className="flex h-9 items-center rounded-lg border border-[var(--line-2)] bg-[var(--bg-2)] px-2 text-xs text-[var(--ink-3)]">Distribución automática</div> : <select aria-label="Persona que recibió" value={movementReceiver} onChange={(e) => setMovementReceiver(e.target.value as "deysi" | "milton")} className="h-9 rounded-lg border border-[var(--line-2)] bg-[var(--bg-2)] px-2 text-xs"><option value="deysi">Deysi</option><option value="milton">Milton</option></select>}
+                {movementMethod === "airbnb" ? <div className="flex h-9 items-center rounded-lg border border-[var(--line-2)] bg-[var(--bg-2)] px-2 text-xs text-[var(--ink-3)]">Distribución automática</div> : <select aria-label="Persona que recibió" value={movementReceiver} onChange={(e) => setMovementRecipient({ reservationId: inspectedReservationId, person: e.target.value as "deysi" | "milton" })} className="h-9 rounded-lg border border-[var(--line-2)] bg-[var(--bg-2)] px-2 text-xs"><option value="deysi">Deysi</option><option value="milton">Milton</option></select>}
                 <input aria-label="Nota del ingreso" value={movementNote} onChange={(e) => setMovementNote(e.target.value)} className="h-9 rounded-lg border border-[var(--line-2)] bg-[var(--bg-2)] px-2 text-xs" placeholder={movementType === "additional" ? "Motivo obligatorio" : "Nota opcional"} />
               </div>
               {movementError && <p className="mt-2 text-xs text-red-400">{movementError}</p>}

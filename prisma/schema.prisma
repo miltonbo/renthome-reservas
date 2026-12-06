@@ -121,7 +121,8 @@ model Property {
   financialOperator          String                     @default("milton") // "milton" | "deysi"
   financialModel             String                     @default("operator_split") // operator_split | owner_fee
   managementFeeBps           Int                        @default(0) // percentage retained by management; 1000 = 10%
-  managementFixedFeeMinor    Int                        @default(0) // fixed fee in minor units, charged once per reservation
+  managementFixedFeeMinor    Int                        @default(0) // cleaning at the final checkout
+  managementLaundryFeeMinor  Int                        @default(0) // separate laundry charge in BOB
   managementFixedFeeCurrency String                     @default("BOB")
   managementBeneficiary      String                     @default("deysi")
   bookingCommissionPayer     String                     @default("operator") // operator | owner | deysi | milton
