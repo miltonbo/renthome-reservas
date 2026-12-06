@@ -513,6 +513,7 @@ function AppContent({
     return (
       <Dashboard
         properties={operationalProperties}
+        calendarOnlyProperties={properties.filter((property) => property.isPaused && property.name.startsWith("Sky Tower "))}
         loadingProperties={loadingProperties}
         selectedProperty={null}
         onSelectProperty={handleSelectProperty}

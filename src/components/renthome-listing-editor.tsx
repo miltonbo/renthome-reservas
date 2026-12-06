@@ -5,7 +5,7 @@ import Image from "next/image";
 import { ChevronDown, X } from "lucide-react";
 import { rentHomeServices, type RentHomeDetails } from "@/lib/renthome-listing-details";
 
-type Listing = { details: RentHomeDetails; photos: string[]; published: boolean };
+type Listing = { details: Omit<RentHomeDetails, "capacity"> & { capacity?: number }; photos: string[]; published: boolean };
 const empty: Listing = {
   details: { title: "", description: "", area: "", city: "", locationNotes: "", layout: "", services: "", rules: "", capacity: 2 },
   photos: [],

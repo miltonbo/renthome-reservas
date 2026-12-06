@@ -25,6 +25,7 @@ interface MasterCalendarProperty {
   id: number;
   name: string;
   stays: MasterCalendarStay[];
+  isPaused?: boolean;
   syncError?: boolean;
 }
 
@@ -97,6 +98,7 @@ const INVENTORY_ORDER = [
   "Luxe Suites 104", "Luxe Suites 113", "Luxe Suites 117", "Luxe Suites 204",
   "Luxe Suites 205", "Luxe Suites 316", "Luxe Suites 406",
   "Sky Moon 706", "Sky Luxia 112", "Stanza 8B", "Uptown Nuu 10D", "Uptown Nuu 12D",
+  "Sky Tower 1003", "Sky Tower 1103", "Sky Tower 1106", "Sky Tower 1206",
 ];
 
 function startOfLocalDay(value = new Date()): Date {
@@ -135,6 +137,7 @@ function buildingName(propertyName: string): string {
   if (propertyName.startsWith("Luxe Suites")) return "Luxe Suites";
   if (propertyName.startsWith("Sky Moon")) return "Sky Moon";
   if (propertyName.startsWith("Sky Luxia")) return "Sky Luxia";
+  if (propertyName.startsWith("Sky Tower ")) return "Sky Tower";
   if (propertyName.startsWith("Stanza")) return "Stanza";
   if (propertyName.startsWith("Uptown")) return "Uptown Nuu";
   return "Otros";
@@ -221,7 +224,7 @@ function selectedRange(selection: QuoteSelection): { start: Date; end: Date } {
 
 function nightUnavailable(property: MasterCalendarProperty, day: Date): boolean {
   const localDay = startOfLocalDay(day);
-  return property.stays.some((stay) => localDay >= startOfLocalDay(stay.start) && localDay < startOfLocalDay(stay.end));
+  return Boolean(property.isPaused) || property.stays.some((stay) => localDay >= startOfLocalDay(stay.start) && localDay < startOfLocalDay(stay.end));
 }
 
 function clampSelectionFocus(property: MasterCalendarProperty, anchorKey: string, focusKey: string): string {
@@ -558,12 +561,14 @@ export function MasterCalendar({
                     >
                       <span className="block truncate text-xs font-semibold text-[var(--ink)] sm:hidden">{mobilePropertyName(property.name)}</span>
                       <span className="hidden truncate text-xs font-semibold text-[var(--ink)] sm:block">{property.name}</span>
+                      {property.isPaused && <span className="block truncate text-[10px] text-[var(--ink-3)]">En pausa</span>}
                       {property.syncError && <span className="mt-0.5 hidden text-[10px] text-amber-400 sm:block">Error de sincronización</span>}
                     </button>
                     <button
                       type="button"
+                      disabled={property.isPaused}
                       onClick={() => onCreateReservation(property.id)}
-                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--brand-orange-soft)] text-sm font-medium text-[var(--brand-orange)] hover:bg-[var(--brand-orange)] hover:text-white sm:h-7 sm:w-7 sm:text-base"
+                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--brand-orange-soft)] text-sm font-medium text-[var(--brand-orange)] enabled:hover:bg-[var(--brand-orange)] enabled:hover:text-white disabled:opacity-40 sm:h-7 sm:w-7 sm:text-base"
                       aria-label={`Agregar reserva en ${property.name}`}
                       title="Agregar reserva"
                     >

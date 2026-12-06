@@ -618,6 +618,7 @@ function detectDoubleBookings(stays: UnifiedStay[], today: Date): Array<{
 
 interface DashboardProps {
   properties: Property[];
+  calendarOnlyProperties?: Property[];
   mode?: "dashboard" | "booking";
   /**
    * True while the parent is fetching the properties list. Used to
@@ -681,6 +682,7 @@ interface DashboardProps {
 
 export function Dashboard({
   properties,
+  calendarOnlyProperties,
   mode = "dashboard",
   loadingProperties = false,
   selectedProperty,
@@ -1565,12 +1567,13 @@ export function Dashboard({
     await onRefresh?.();
   };
 
-  const masterCalendarProperties = useMemo(() => properties.map((property) => ({
+  const masterCalendarProperties = useMemo(() => properties.concat(calendarOnlyProperties ?? []).map((property) => ({
     id: property.id,
     name: property.name,
+    isPaused: property.isPaused,
     stays: buildMasterCalendarStays(property, allSyncedEvents[property.id] || [], allOverrides[property.id] || []),
     syncError: (allLinks[property.id] || []).some((link) => Boolean(link.lastError)),
-  })), [properties, allSyncedEvents, allLinks, allOverrides]);
+  })), [properties, calendarOnlyProperties, allSyncedEvents, allLinks, allOverrides]);
 
   const openReservationFormForProperty = (propertyId: number) => {
     setFormPropertyId(propertyId);
