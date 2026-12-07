@@ -22,6 +22,8 @@ const button = "min-h-11 rounded-lg px-4 py-2 text-sm font-semibold disabled:opa
 const secondary = `${button} border border-[var(--line-2)] text-[var(--ink-2)] hover:bg-[var(--bg-3)]`;
 const primary = `${button} bg-[var(--brand-navy)] text-white`;
 const rateText = (rate: DeclaredOwnerRate | null) => rate ? String(rate.nightlyMinor / 100) : "";
+const rateCurrency = (row?: ReviewRow): "BOB" | "USD" =>
+  (row?.ownerReportRate?.currency ?? row?.priceCurrency) === "USD" ? "USD" : "BOB";
 
 function Field({ label, value }: { label: string; value: string | number }) {
   return <div><dt className="text-xs text-[var(--ink-3)]">{label}</dt><dd className="mt-1 break-words text-sm font-semibold">{value}</dd></div>;
@@ -34,6 +36,7 @@ export function OwnerRateReview({ query, property, onClose, onComplete }: {
   const [rows, setRows] = useState<ReviewRow[] | null>(null);
   const [index, setIndex] = useState(0);
   const [input, setInput] = useState("");
+  const [currency, setCurrency] = useState<"BOB" | "USD">("BOB");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -53,6 +56,7 @@ export function OwnerRateReview({ query, property, onClose, onComplete }: {
       const data = await response.json() as { reservations: ReviewRow[] };
       setRows(data.reservations);
       setInput(rateText(data.reservations[0]?.ownerReportRate ?? null));
+      setCurrency(rateCurrency(data.reservations[0]));
     }).catch((err: Error) => { if (!controller.signal.aborted) setError(err.message); });
     return () => controller.abort();
   }, [endpoint, attempt]);
@@ -67,12 +71,13 @@ export function OwnerRateReview({ query, property, onClose, onComplete }: {
     if (!valid) { setError("Ingresa un monto mayor o igual a cero, con hasta dos decimales."); return; }
     setError("");
     let updated = rows;
-    if (nightlyMinor !== (row.ownerReportRate?.nightlyMinor ?? null)) {
+    if (nightlyMinor !== (row.ownerReportRate?.nightlyMinor ?? null) ||
+        (nightlyMinor !== null && currency !== row.ownerReportRate?.currency)) {
       setSaving(true);
       try {
         const response = await fetch(endpoint, {
           method: "PUT", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ reservationId: row.id, nightlyMinor }),
+          body: JSON.stringify({ reservationId: row.id, nightlyMinor, currency }),
         });
         const data = await response.json().catch(() => null);
         if (!response.ok || !data) throw new Error(data?.error || "No se pudo guardar la tarifa.");
@@ -89,9 +94,9 @@ export function OwnerRateReview({ query, property, onClose, onComplete }: {
     if (next >= updated.length) { onComplete(); return; }
     setIndex(next);
     setInput(rateText(updated[next].ownerReportRate));
+    setCurrency(rateCurrency(updated[next]));
   }
 
-  const currency = row?.ownerReportRate?.currency ?? row?.priceCurrency ?? "BOB";
   const originalNightly = row ? (row.nightlyPrice ?? (row.totalPrice != null && row.nights ? row.totalPrice / row.nights : null)) : null;
   const summaryAmount = row ? (nightlyMinor === null ? row.totalPrice : nightlyMinor * row.nights / 100) : null;
 
@@ -118,13 +123,18 @@ export function OwnerRateReview({ query, property, onClose, onComplete }: {
         </section>
         <label className="block text-sm font-semibold" htmlFor="owner-declared-rate">Precio por noche declarado</label>
         <div className="-mt-2 flex items-center gap-3 rounded-lg border border-[var(--line-2)] px-3 focus-within:border-[var(--brand-navy)]">
-          <span className="text-sm text-[var(--ink-3)]">{currency === "USD" ? "USD" : "Bs"}</span>
           <input id="owner-declared-rate" key={row.id} autoFocus inputMode="decimal" disabled={saving} value={input}
             onChange={(event) => { setInput(event.target.value); setError(""); }} aria-describedby="declared-rate-help"
-            placeholder={originalNightly == null ? "" : originalNightly.toLocaleString("es-BO", { maximumFractionDigits: 2 })}
+            placeholder={originalNightly == null || currency !== row.priceCurrency ? "" : originalNightly.toLocaleString("es-BO", { maximumFractionDigits: 2 })}
             className="h-11 min-w-0 flex-1 bg-transparent outline-none" />
+          <select aria-label="Moneda de la tarifa declarada" disabled={saving} value={currency}
+            onChange={(event) => setCurrency(event.target.value === "USD" ? "USD" : "BOB")}
+            className="h-9 rounded-md border border-[var(--line-2)] bg-[var(--bg-2)] px-2 text-sm">
+            <option value="BOB">Bs</option>
+            <option value="USD">USD</option>
+          </select>
         </div>
-        <p id="declared-rate-help" className="-mt-2 text-xs text-[var(--ink-3)]">Deja el campo vacío para usar los importes registrados en la reserva. La tarifa declarada se guarda al pasar de reserva.</p>
+        <p id="declared-rate-help" className="-mt-2 text-xs text-[var(--ink-3)]">Ingresa el monto en la moneda elegida. Si dejas el campo vacío, el reporte usa los importes originales. Los cambios se guardan al pasar de reserva.</p>
         <div className="flex flex-wrap items-baseline justify-between gap-2 rounded-xl bg-[var(--brand-orange-soft)] p-3 text-sm">
           <span>Hospedaje para el reporte</span><strong>{!valid || summaryAmount == null ? "—" : reportMoney(summaryAmount, nightlyMinor === null ? row.priceCurrency : currency)}</strong>
         </div>

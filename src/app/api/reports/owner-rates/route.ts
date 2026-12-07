@@ -49,9 +49,13 @@ export async function PUT(request: NextRequest) {
   const body = await request.json().catch(() => null);
   const reservationId = body?.reservationId;
   const nightlyMinor = body?.nightlyMinor;
+  const declaredCurrency = body?.currency;
   if (!idIsValid(reservationId) || (nightlyMinor !== null &&
       (!Number.isSafeInteger(nightlyMinor) || nightlyMinor < 0 || nightlyMinor > 100_000_000))) {
     return failure("Ingresa una tarifa válida, con hasta dos decimales.", 400);
+  }
+  if (declaredCurrency !== undefined && declaredCurrency !== "BOB" && declaredCurrency !== "USD") {
+    return failure("Selecciona Bs o USD para la tarifa declarada.", 400);
   }
   const result = await prisma.$transaction(async (db) => {
     const row = await db.reservation.findFirst({
@@ -63,7 +67,7 @@ export async function PUT(request: NextRequest) {
       await db.ownerReportRate.deleteMany({ where: { reservationId } });
       return null;
     }
-    const currency = row.ownerReportRate?.currency ?? (row.priceCurrency === "USD" ? "USD" : "BOB");
+    const currency = declaredCurrency ?? row.ownerReportRate?.currency ?? (row.priceCurrency === "USD" ? "USD" : "BOB");
     return db.ownerReportRate.upsert({
       where: { reservationId }, create: { reservationId, nightlyMinor, currency }, update: { nightlyMinor, currency },
       select: { nightlyMinor: true, currency: true },
