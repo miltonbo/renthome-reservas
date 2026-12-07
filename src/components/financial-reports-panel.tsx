@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
 import { useOfficialExchangeRate } from "@/lib/use-official-exchange-rate";
+import { OwnerRateReview } from "@/components/owner-rate-review";
 
 type CurrencyTotals = { BOB: number; USD: number };
 type ReportData = {
@@ -47,7 +48,10 @@ export function FinancialReportsPanel({ propertyId, properties, onMonthChange }:
   const [loading, setLoading] = useState(true);
   const [reportPropertyId, setReportPropertyId] = useState(propertyId ? String(propertyId) : "");
   const [administrationDialogOpen, setAdministrationDialogOpen] = useState(false);
+  const [administrationReviewOpen, setAdministrationReviewOpen] = useState(false);
   const [administrationExchangeRate, setAdministrationExchangeRate] = useState("");
+  const [administrationDownload, setAdministrationDownload] = useState<"pdf" | "docx" | "xlsx" | null>(null);
+  const [administrationError, setAdministrationError] = useState("");
   const { rate: officialRate } = useOfficialExchangeRate();
   const effectiveAdministrationExchangeRate = administrationExchangeRate || (officialRate ? String(officialRate.bobPerUsd) : "");
 
@@ -88,16 +92,33 @@ export function FinancialReportsPanel({ propertyId, properties, onMonthChange }:
   const administrationProperty = selectedProperty && data?.policy.ownerFeeProperties.some((policy) => policy.name === selectedProperty.name)
     ? selectedProperty
     : null;
-  const exportAdministration = () => {
-    if (!administrationProperty) return;
+  const exportAdministration = async (format: "pdf" | "docx" | "xlsx") => {
+    if (!administrationProperty || administrationDownload) return;
     const exchangeRate = Number(effectiveAdministrationExchangeRate.replace(",", "."));
     if (!Number.isFinite(exchangeRate) || exchangeRate <= 0) return;
     const params = new URLSearchParams(selectedPeriod);
     params.set("propertyId", String(administrationProperty.id));
-    params.set("format", "administration");
+    params.set("format", format === "xlsx" ? "administration" : `administration-${format}`);
     params.set("exchangeRate", String(exchangeRate));
-    setAdministrationDialogOpen(false);
-    window.location.href = `/api/reports/financial?${params.toString()}`;
+    setAdministrationError("");
+    setAdministrationDownload(format);
+    try {
+      const response = await fetch(`/api/reports/financial?${params.toString()}`);
+      if (!response.ok) throw new Error("La descarga no está disponible.");
+      const link = document.createElement("a");
+      const url = URL.createObjectURL(await response.blob());
+      link.href = url;
+      link.download = response.headers.get("Content-Disposition")?.match(/filename="([^"]+)"/)?.[1] || `reporte-administracion.${format}`;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+      setAdministrationDialogOpen(false);
+    } catch {
+      setAdministrationError("No se pudo generar el reporte. Vuelve a intentarlo.");
+    } finally {
+      setAdministrationDownload(null);
+    }
   };
   const parsedAdministrationExchangeRate = Number(effectiveAdministrationExchangeRate.replace(",", "."));
   const validAdministrationExchangeRate = Number.isFinite(parsedAdministrationExchangeRate) && parsedAdministrationExchangeRate > 0;
@@ -107,7 +128,7 @@ export function FinancialReportsPanel({ propertyId, properties, onMonthChange }:
     <div className="flex flex-wrap items-start justify-between gap-4">
       <div><h2 className="text-base font-semibold text-[var(--ink)]">Informes financieros</h2><p className="mt-1 text-xs text-[var(--ink-3)]">Conciliación, detalle de reservas y rendimiento para el período seleccionado.</p></div>
       <div className="flex flex-wrap gap-2">
-        {administrationProperty && <button type="button" onClick={() => setAdministrationDialogOpen(true)} disabled={loading || !data} className="rounded-lg border border-[var(--brand-orange)] bg-[var(--bg)] px-4 py-2 text-xs font-semibold text-[var(--brand-orange)] disabled:opacity-50">Descargar reporte administración</button>}
+        {administrationProperty && <button type="button" onClick={() => { setAdministrationError(""); setAdministrationReviewOpen(true); }} disabled={loading || !data} className="rounded-lg border border-[var(--brand-orange)] bg-[var(--bg)] px-4 py-2 text-xs font-semibold text-[var(--brand-orange)] disabled:opacity-50">Reporte para propietario</button>}
         <button type="button" onClick={exportBookingCommissions} disabled={loading || !data} className="rounded-lg border border-[var(--brand-teal)] bg-[var(--bg)] px-4 py-2 text-xs font-semibold text-[var(--brand-teal)] disabled:opacity-50">Descargar comisiones Booking</button>
         <button type="button" onClick={exportExcel} disabled={loading || !data} className="rounded-lg bg-[var(--brand-orange)] px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">Descargar informe Excel</button>
       </div>
@@ -134,9 +155,12 @@ export function FinancialReportsPanel({ propertyId, properties, onMonthChange }:
       {kind === "booking" && <BookingCommissionReport data={data} />}
     </div>}
 
-    {administrationDialogOpen && administrationProperty && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setAdministrationDialogOpen(false); }}>
-      <form onSubmit={(event) => { event.preventDefault(); exportAdministration(); }} role="dialog" aria-modal="true" aria-labelledby="administration-report-title" className="w-full max-w-md rounded-2xl border border-[var(--line-2)] bg-[var(--bg)] p-5 shadow-2xl">
-        <h3 id="administration-report-title" className="text-base font-semibold text-[var(--ink)]">Reporte de administración</h3>
+    {administrationReviewOpen && administrationProperty && <OwnerRateReview query={query} property={administrationProperty.name}
+      onClose={() => setAdministrationReviewOpen(false)}
+      onComplete={() => { setAdministrationReviewOpen(false); setAdministrationDialogOpen(true); }} />}
+    {administrationDialogOpen && administrationProperty && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !administrationDownload) setAdministrationDialogOpen(false); }}>
+      <form onSubmit={(event) => { event.preventDefault(); void exportAdministration("pdf"); }} onKeyDown={(event) => { if (event.key === "Escape" && !administrationDownload) setAdministrationDialogOpen(false); }} role="dialog" aria-modal="true" aria-labelledby="administration-report-title" className="w-full max-w-md rounded-2xl border border-[var(--line-2)] bg-[var(--bg)] p-5 shadow-2xl">
+        <h3 id="administration-report-title" className="text-base font-semibold text-[var(--ink)]">Reporte para propietario</h3>
         <p className="mt-1 text-xs leading-relaxed text-[var(--ink-3)]">Se aplicará el tipo de cambio oficial del BCB al reporte de {administrationProperty.name}. Puedes editarlo si necesitas utilizar un TC operativo diferente.</p>
         <label className="mt-4 block text-xs font-semibold text-[var(--ink-2)]">Tipo de cambio USD/BOB
           <div className="mt-1 flex items-center rounded-lg border border-[var(--line-2)] bg-[var(--bg-2)] focus-within:border-[var(--brand-orange)]">
@@ -146,9 +170,12 @@ export function FinancialReportsPanel({ propertyId, properties, onMonthChange }:
         </label>
         {officialRate && !administrationExchangeRate && <p className="mt-2 text-[11px] text-[var(--ink-4)]">TC oficial BCB vigente al {officialRate.effectiveDate}.</p>}
         {effectiveAdministrationExchangeRate && !validAdministrationExchangeRate && <p className="mt-2 text-xs text-red-500">Ingresa un tipo de cambio mayor a cero.</p>}
-        <div className="mt-5 flex justify-end gap-2">
-          <button type="button" onClick={() => setAdministrationDialogOpen(false)} className="rounded-lg border border-[var(--line-2)] px-4 py-2 text-xs font-semibold text-[var(--ink-2)]">Cancelar</button>
-          <button type="submit" disabled={!validAdministrationExchangeRate} className="rounded-lg bg-[var(--brand-orange)] px-4 py-2 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40">Generar reporte</button>
+        {administrationError && <p role="alert" className="mt-3 text-xs text-red-600">{administrationError}</p>}
+        {administrationDownload && <p role="status" className="mt-3 text-xs text-[var(--ink-3)]">Generando {administrationDownload.toUpperCase()}…</p>}
+        <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
+          <button type="button" disabled={Boolean(administrationDownload)} onClick={() => setAdministrationDialogOpen(false)} className="mr-auto px-2 py-2 text-xs font-semibold text-[var(--ink-2)] disabled:opacity-50">Cancelar</button>
+          {(["xlsx", "docx"] as const).map((format) => <button key={format} type="button" disabled={!validAdministrationExchangeRate || Boolean(administrationDownload)} onClick={() => void exportAdministration(format)} className="rounded-lg border border-[var(--line-2)] px-3 py-2 text-xs font-semibold text-[var(--ink-2)] disabled:opacity-40">{format === "xlsx" ? "Excel" : "Word"}</button>)}
+          <button type="submit" disabled={!validAdministrationExchangeRate || Boolean(administrationDownload)} className="rounded-lg bg-[var(--brand-navy)] px-3 py-2 text-xs font-semibold text-white disabled:opacity-40">Descargar PDF</button>
         </div>
       </form>
     </div>}

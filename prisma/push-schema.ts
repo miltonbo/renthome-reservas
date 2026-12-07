@@ -257,6 +257,12 @@ CREATE TABLE IF NOT EXISTS "SyncLog" (
 
   // Migrations: add new columns if missing
   const migrations = [
+    `CREATE TABLE IF NOT EXISTS "OwnerReportRate" (
+      "reservationId" INTEGER NOT NULL PRIMARY KEY REFERENCES "Reservation"("id") ON DELETE CASCADE,
+      "nightlyMinor" INTEGER NOT NULL,
+      "currency" TEXT NOT NULL,
+      "updatedAt" DATETIME NOT NULL
+    )`,
     `ALTER TABLE "Reservation" ADD COLUMN "platform" TEXT NOT NULL DEFAULT 'airbnb'`,
     `ALTER TABLE "Guest" ADD COLUMN "firstName" TEXT NOT NULL DEFAULT ''`,
     `ALTER TABLE "Guest" ADD COLUMN "lastName" TEXT NOT NULL DEFAULT ''`,

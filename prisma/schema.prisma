@@ -483,6 +483,7 @@ model Reservation {
   guestFormSubmissions      GuestFormSubmission[]
   moneyMovements            MoneyMovement[]
   bookingCommission         BookingCommission?
+  ownerReportRate           OwnerReportRate?
   conversationCases         ConversationCase[]
   pricingOutcome            PricingOutcome?
   createdAt                 DateTime              @default(now())
@@ -492,6 +493,14 @@ model Reservation {
   @@index([extensionOfId])
   @@index([status])
   @@index([bookingOriginalPropertyId])
+}
+
+model OwnerReportRate {
+  reservationId Int         @id
+  reservation   Reservation @relation(fields: [reservationId], references: [id], onDelete: Cascade)
+  nightlyMinor  Int
+  currency      String
+  updatedAt     DateTime    @updatedAt
 }
 
 // Lightweight conversation memory for the WhatsApp assistant. Media files are

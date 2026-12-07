@@ -6,6 +6,9 @@ import { prisma } from "@/lib/prisma";
 import { bookingCommission, bookingCommissionLiability, financialAllocations, reconciliableMovementAmounts, segmentReconciliationStatus } from "@/lib/finance";
 import { loadAdministrationCheckouts } from "@/lib/administration";
 import { groupClosedDateOverrides } from "@/lib/date-overrides";
+import { ownerName, ownerReportBasis, ownerReservationAmounts, roundReportMoney } from "@/lib/owner-report";
+import { loadOwnerOccupancy } from "@/lib/owner-report-occupancy";
+import { rentHomeBuilding } from "@/lib/renthome-group";
 
 export const dynamic = "force-dynamic";
 
@@ -451,13 +454,47 @@ export async function GET(request: NextRequest) {
   const format = request.nextUrl.searchParams.get("format");
   if (!format) return NextResponse.json(data);
 
-  if (format === "administration") {
+  if (format === "administration" || format === "administration-pdf" || format === "administration-docx") {
     const property = properties.find((item) => item.financialModel === "owner_fee");
     if (!property) return NextResponse.json({ error: "El reporte de administración solo está disponible para propiedades con contrato de administración." }, { status: 400 });
     const exchangeRate = Number(request.nextUrl.searchParams.get("exchangeRate"));
     if (!Number.isFinite(exchangeRate) || exchangeRate <= 0) return NextResponse.json({ error: "Debe ingresar un tipo de cambio válido mayor a cero." }, { status: 400 });
-    const reservationRows = detailedReservations
-      .filter((reservation) => reservation.property === property.name && reservation.reconciliationStatus === "included")
+    const propertySlug = property.name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+    const filename = `reporte-administracion-${propertySlug}-${period.fromKey}-${period.toKey}`;
+    const propertyCheckouts = serviceCheckouts.filter((checkout) => checkout.propertyId === property.id)
+      .map((checkout) => ({ id: checkout.id, date: dateKey(checkout.checkOut) }));
+    const propertyReservations = detailedReservations.filter((reservation) => reservation.propertyId === property.id);
+    const rates = propertyReservations.length ? await prisma.ownerReportRate.findMany({
+      where: { reservationId: { in: propertyReservations.map(({ id }) => id) } },
+    }) : [];
+    const rateById = new Map(rates.map((rate) => [rate.reservationId, rate]));
+    const ownerRows = propertyReservations.map((reservation) => ({
+      ...reservation, ...ownerReportBasis(reservation, rateById.get(reservation.id)),
+    }));
+
+    if (format !== "administration") {
+      if (!requestedPropertyId) return NextResponse.json({ error: "Selecciona el departamento del propietario." }, { status: 400 });
+      const issued = new Intl.DateTimeFormat("en-CA", { timeZone: "America/La_Paz", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+      const occupancy = await loadOwnerOccupancy(property.id, period.fromKey, dateKey(period.toExclusive), exchangeRate, issued);
+      const serviceFee = roundReportMoney(
+        (property.managementFixedFeeMinor * (property.managementFixedFeeCurrency === "USD" ? exchangeRate : 1) + property.managementLaundryFeeMinor) / 100,
+      );
+      const documentFormat = format === "administration-pdf" ? "pdf" : "docx";
+      const { exportOwnerReport } = await import("@/lib/owner-report-export");
+      const buffer = await exportOwnerReport({
+        ...occupancy,
+        property: property.name, building: rentHomeBuilding(property.name), owner: ownerName(property.name),
+        from: period.fromKey, to: period.toKey, issued, exchangeRate, serviceFee,
+        feeBps: property.managementFeeBps, bookingFeeBps: data.policy.bookingCommissionBps,
+        reservations: ownerRows.map((reservation) => ({ ...reservation, included: reservation.reconciliationStatus === "included" })),
+        cleanings: propertyCheckouts.map(({ date }) => ({ date, amount: serviceFee })),
+        blockedPeriods: blockedPeriods.filter((block) => block.propertyId === property.id),
+      }, documentFormat);
+      const contentType = documentFormat === "pdf" ? "application/pdf" : "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+      return new NextResponse(new Uint8Array(buffer), { headers: { "Content-Type": contentType, "Content-Disposition": `attachment; filename="${filename}.${documentFormat}"`, "Cache-Control": "private, no-store" } });
+    }
+    const reservationRows = ownerRows
+      .filter((reservation) => reservation.reconciliationStatus === "included")
       .map((reservation) => ({
         id: reservation.id,
         checkIn: reservation.checkIn,
@@ -465,8 +502,8 @@ export async function GET(request: NextRequest) {
         guest: reservation.guest,
         channel: reservation.channel,
         nights: reservation.nights,
-        receivedBOB: reservation.receivedBOB / 100,
-        receivedUSD: reservation.receivedUSD / 100,
+        receivedBOB: reservation.receivedBOB,
+        receivedUSD: reservation.receivedUSD,
         reason: "",
         blocked: false,
       }));
@@ -494,14 +531,13 @@ export async function GET(request: NextRequest) {
       exchangeRate,
       rows,
       administrator: property.managementBeneficiary,
+      usesDeclaredRates: ownerRows.some(({ declared }) => declared),
       cleaningFeeUSD: property.managementFixedFeeCurrency === "USD" ? property.managementFixedFeeMinor / 100 : 0,
       laundryFeeBOB: property.managementLaundryFeeMinor / 100,
-      checkouts: serviceCheckouts.filter((checkout) => checkout.propertyId === property.id)
-        .map((checkout) => ({ id: checkout.id, date: dateKey(checkout.checkOut) })),
+      checkouts: propertyCheckouts,
     });
     const buffer = await workbook.xlsx.writeBuffer();
-    const propertySlug = property.name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-    return new NextResponse(Buffer.from(buffer), { headers: { "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "Content-Disposition": `attachment; filename="reporte-administracion-${propertySlug}-${period.fromKey}-${period.toKey}.xlsx"`, "Cache-Control": "no-store" } });
+    return new NextResponse(Buffer.from(buffer), { headers: { "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "Content-Disposition": `attachment; filename="${filename}.xlsx"`, "Cache-Control": "no-store" } });
   }
 
   if (format === "booking-commissions") {
@@ -909,6 +945,7 @@ type AdministrationWorkbookData = {
   cleaningFeeUSD?: number;
   laundryFeeBOB?: number;
   administrator?: string;
+  usesDeclaredRates?: boolean;
   checkouts?: Array<{ id: number; date: string }>;
   exchangeRate: number;
   rows: Array<{
@@ -997,11 +1034,13 @@ export function buildAdministrationWorkbook(data: AdministrationWorkbookData) {
     cell.alignment = { vertical: "middle", horizontal: isLabel ? "left" : "center", wrapText: isLabel };
   }
   sheet.mergeCells("A5:L5");
-  sheet.getCell("A5").value = "Los cobros en USD se convierten al tipo de cambio indicado. En Booking se descuenta primero el 15% del pago recibido; la comisión de administración se calcula sobre ese ingreso neto.";
+  sheet.getCell("A5").value = data.usesDeclaredRates
+    ? "La base usa la tarifa declarada cuando está registrada y los cobros en los demás casos. La comisión de Booking se descuenta antes de la administración."
+    : "Los cobros en USD se convierten al tipo de cambio indicado. En Booking se descuenta primero el 15% del pago recibido; la comisión de administración se calcula sobre ese ingreso neto.";
   sheet.getCell("A5").font = { name: "Arial", size: 9, italic: true, color: { argb: "FF647780" } };
   sheet.getCell("A5").alignment = { vertical: "middle", horizontal: "left" };
 
-  const headers = ["Fechas", "Huésped / estado", "Canal", "Noches", "Pago USD", "Pago total Bs", "Comisión Booking Bs", "Ingreso neto Booking Bs", "Comisión administración Bs", "Limpieza y lavandería Bs", "Pago propietario Bs", "Motivo del bloqueo"];
+  const headers = ["Fechas", "Huésped / estado", "Canal", "Noches", data.usesDeclaredRates ? "Base USD" : "Pago USD", data.usesDeclaredRates ? "Base total Bs" : "Pago total Bs", "Comisión Booking Bs", "Ingreso neto Booking Bs", "Comisión administración Bs", "Limpieza y lavandería Bs", "Pago propietario Bs", "Motivo del bloqueo"];
   sheet.getRow(6).values = headers;
   sheet.getRow(6).height = 46;
   sheet.getRow(6).eachCell((cell) => {
@@ -1015,7 +1054,7 @@ export function buildAdministrationWorkbook(data: AdministrationWorkbookData) {
   // Keep cached formula results aligned with Excel's ROUND. Binary floating
   // point represents values such as 88.395 a fraction below the half-cent,
   // which would otherwise display 88.39 until Excel recalculates the file.
-  const roundMoney = (value: number) => Math.round((value + 1e-9) * 100) / 100;
+  const roundMoney = roundReportMoney;
   const checkoutIds = new Set((data.checkouts ?? []).map(({ id }) => id));
   const includedIds = new Set(data.rows.map(({ id }) => id));
   const serviceRows = (data.checkouts ?? []).filter(({ id }) => !includedIds.has(id)).map(({ id, date }) => ({
@@ -1043,10 +1082,8 @@ export function buildAdministrationWorkbook(data: AdministrationWorkbookData) {
       item.receivedBOB || null,
       hasCheckoutService ? 1 : null,
     ];
-    const totalBOB = roundMoney(item.receivedBOB + item.receivedUSD * data.exchangeRate);
-    const bookingCommissionBOB = item.channel === "booking" ? roundMoney(totalBOB * data.bookingCommissionBps / 10000) : 0;
-    const netBookingIncomeBOB = roundMoney(totalBOB - bookingCommissionBOB);
-    const managementCommissionBOB = roundMoney(netBookingIncomeBOB * data.feeBps / 10000);
+    const { received: totalBOB, booking: bookingCommissionBOB, net: netBookingIncomeBOB, administration: managementCommissionBOB } =
+      ownerReservationAmounts(item.receivedBOB, item.receivedUSD, item.channel, data.exchangeRate, data.bookingCommissionBps, data.feeBps);
     const cleaningBOB = hasCheckoutService ? fixedServiceBOB : 0;
     row.getCell(6).value = { formula: `ROUND(M${rowNumber}+E${rowNumber}*$B$4,2)`, result: totalBOB };
     row.getCell(7).value = { formula: `IF(C${rowNumber}="Booking.com",ROUND(F${rowNumber}*$H$4,2),0)`, result: bookingCommissionBOB };
