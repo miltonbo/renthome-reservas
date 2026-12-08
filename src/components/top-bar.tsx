@@ -475,7 +475,7 @@ export function TopBar({
                         </span>
                         <span className="flex-1 min-w-0 text-left">
                           <span className={`block truncate ${p.id === selectedPropertyId ? "font-medium" : ""}`}>{p.name}</span>
-                          <span className="block truncate text-[11px] text-[var(--ink-4)]">{countLabel}</span>
+                          <span className="block truncate text-[11px] text-[var(--ink-4)]">{p.isPaused ? "En pausa" : countLabel}</span>
                         </span>
                         {p.id === selectedPropertyId && (
                           <svg className="h-4 w-4 shrink-0 text-[var(--m-accent)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>

@@ -469,6 +469,7 @@ function AppContent({
               checkOutTime={selectedProperty.checkOutTime || "11:00"}
               bookingWindow={selectedProperty.bookingWindow || 365}
               isPaused={Boolean(selectedProperty.isPaused)}
+              isParking={selectedProperty.financialModel === "parking"}
               ownerUserId={selectedProperty.userId}
               onUpdateProperty={handleUpdateProperty}
               onDeleteProperty={handleDeleteProperty}
@@ -525,7 +526,6 @@ function AppContent({
     return (
       <Dashboard
         properties={operationalProperties}
-        calendarOnlyProperties={properties.filter((property) => property.isPaused && property.name.startsWith("Sky Tower "))}
         loadingProperties={loadingProperties}
         selectedProperty={null}
         onSelectProperty={handleSelectProperty}
