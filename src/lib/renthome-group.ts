@@ -10,13 +10,6 @@ export function rentHomeStayForGuests(totalMinor: number, savingsMinor: number, 
   return { totalMinor: total, savingsMinor: priceForGuests(totalMinor + savingsMinor, guests) - total };
 }
 
-const knownBuildings = ["Sky Elite", "Luxe Suites", "Sky Eclipse", "Sky Moon", "Sky Luxia", "Sky Tower", "UpTown Nuu", "Stanza"];
-
-export function rentHomeBuilding(name: string, configured?: string) {
-  const building = knownBuildings.find((value) => name.toLowerCase().startsWith(value.toLowerCase() + " "));
-  return building ?? configured?.trim() ?? "";
-}
-
 export function quoteRentHomeGroup(selected: Candidate[], guests: number): RentHomeGroup | null {
   if (guests < 3 || selected.length < 2 || selected.length > 3 ||
     selected.some((item) => !item.building || item.totalMinor === null || item.details.capacity < 1) ||

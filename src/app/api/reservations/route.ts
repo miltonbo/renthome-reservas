@@ -5,6 +5,7 @@ import { logAudit } from "@/lib/audit";
 import { canManageProperty, listAccessiblePropertyIds } from "@/lib/ownership";
 import { normalizePlatformSlug } from "@/lib/platforms";
 import { parseReservationDate } from "@/lib/reservation-dates";
+import { loadParkingAccommodation } from "@/lib/parking-reservation";
 import { loadEffectiveLinkedStayRange } from "@/lib/linked-stay";
 import { isAvailabilityBlockSummary } from "@/lib/calendar-event-kind";
 import { isCurrency } from "@/lib/finance";
@@ -58,12 +59,13 @@ export async function POST(request: NextRequest) {
       note,
       extensionOfId,
       bookingOriginalPropertyId,
+      parkingForReservationId,
+      parkingForCalendarEventId,
     } = await request.json();
+    const hasParkingLink = parkingForReservationId != null || parkingForCalendarEventId != null;
     if (
-      typeof name !== "string" ||
-      !name.trim() ||
-      typeof checkIn !== "string" ||
-      typeof checkOut !== "string" ||
+      (parkingForReservationId != null && parkingForCalendarEventId != null) ||
+      (!hasParkingLink && (typeof name !== "string" || !name.trim())) ||
       !Number.isInteger(propertyId) ||
       propertyId <= 0 ||
       (platform !== undefined && typeof platform !== "string") ||
@@ -89,6 +91,7 @@ export async function POST(request: NextRequest) {
       (parkingCurrency !== undefined && !isCurrency(parkingCurrency)) ||
       (note !== undefined && note !== null &&
         (typeof note !== "string" || note.trim().length > 2000)) ||
+      (parkingForReservationId != null && (!Number.isInteger(parkingForReservationId) || parkingForReservationId <= 0)) ||
       (extensionOfId !== undefined && extensionOfId !== null &&
         (!Number.isInteger(extensionOfId) || extensionOfId <= 0)) ||
       (bookingOriginalPropertyId !== undefined && bookingOriginalPropertyId !== null &&
@@ -101,8 +104,17 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Not found" }, { status: 404 });
     }
 
-    const checkInDate = parseReservationDate(checkIn);
-    const checkOutDate = parseReservationDate(checkOut);
+    const property = await prisma.property.findUniqueOrThrow({ where: { id: propertyId }, select: { name: true, financialModel: true, userId: true } });
+    const isParking = property.financialModel === "parking";
+    const stay = isParking && hasParkingLink
+      ? await loadParkingAccommodation({ reservationId: parkingForReservationId, calendarEventId: parkingForCalendarEventId }, property, session)
+      : null;
+    if (hasParkingLink && !stay) {
+      return NextResponse.json({ error: "Selecciona una reserva de alojamiento del mismo edificio." }, { status: 400 });
+    }
+
+    const checkInDate = parseReservationDate(checkIn ?? stay?.checkIn.toISOString());
+    const checkOutDate = parseReservationDate(checkOut ?? stay?.checkOut.toISOString());
     if (!checkInDate) {
       return NextResponse.json({ error: "Invalid checkIn date" }, { status: 400 });
     }
@@ -112,7 +124,10 @@ export async function POST(request: NextRequest) {
     if (checkOutDate <= checkInDate) {
       return NextResponse.json({ error: "checkOut must be after checkIn" }, { status: 400 });
     }
-    const requestedPlatform = normalizePlatformSlug(platform || "airbnb");
+    const requestedPlatform = normalizePlatformSlug(platform || (isParking ? "direct" : "airbnb"));
+    if (isParking && (requestedPlatform !== "direct" || hasParking || guaranteeAmount || linkedEventUid)) {
+      return NextResponse.json({ error: "El parqueo se registra como reserva directa e independiente." }, { status: 400 });
+    }
     if ((requestedPlatform === "airbnb" || requestedPlatform === "booking") &&
         (nightlyPrice != null || totalPrice != null) && priceCurrency !== "USD") {
       return NextResponse.json({ error: `${requestedPlatform === "booking" ? "Booking" : "Airbnb"} amounts must use USD` }, { status: 400 });
@@ -379,7 +394,7 @@ export async function POST(request: NextRequest) {
 
     const reservation = await prisma.reservation.create({
       data: {
-        name: name.trim(),
+        name: stay?.name ?? name.trim(),
         checkIn: checkInDate,
         checkOut: checkOutDate,
         platform: reservationPlatform,
@@ -398,6 +413,8 @@ export async function POST(request: NextRequest) {
         ...(note !== undefined ? { note: typeof note === "string" && note.trim() ? note.trim() : null } : {}),
         ...(extensionRootId ? { extensionOfId: extensionRootId } : {}),
         ...(requestedPlatform === "booking" ? { bookingOriginalPropertyId } : {}),
+        parkingForReservationId,
+        parkingForCalendarEventId,
         propertyId,
       },
     });
@@ -435,6 +452,8 @@ export async function POST(request: NextRequest) {
     }
 
     await logAudit(session.userId, "create", "reservation", reservation.id, {
+      parkingForReservationId: reservation.parkingForReservationId,
+      parkingForCalendarEventId: reservation.parkingForCalendarEventId,
       name: reservation.name,
       propertyId,
       checkIn: reservation.checkIn,
@@ -454,9 +473,12 @@ export async function POST(request: NextRequest) {
       note: reservation.note,
       extensionOfId: reservation.extensionOfId,
     });
-    await recalculatePricingAfterReservation("direct");
+    if (!isParking) await recalculatePricingAfterReservation("direct");
     return NextResponse.json(reservation);
   } catch (err) {
+    if (String(err).includes("parking_reservation_overlap")) {
+      return NextResponse.json({ error: "El parqueo ya está reservado para parte de esas fechas." }, { status: 409 });
+    }
     console.error("Route error:", err);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }

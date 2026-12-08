@@ -5,7 +5,7 @@ import { addDateDays, boliviaDateString, evaluatePropertyAvailability, MAX_STAY_
 import type { RentHomeDetails } from "@/lib/renthome-listing-details";
 import { calculateCalendarStayQuote } from "@/lib/pricing-stay-quote";
 import { getStayQuoteConfig } from "@/lib/pricing-stay-quote-config";
-import { rentHomeBuilding } from "@/lib/renthome-group";
+import { rentHomeBuilding } from "@/lib/renthome-buildings";
 import { reservationNights } from "@/lib/reservation-dates";
 import type { RentHomeAvailabilityCalendar } from "@/lib/renthome-availability-calendar";
 
@@ -43,7 +43,7 @@ const availabilityFields = {
 export async function rentHomeAvailability(db: Prisma.TransactionClient, propertyId: number, query: ReturnType<typeof rentHomeDates>) {
   const owner = rentHomeOwner();
   if (!owner) return false;
-  const property = await db.property.findFirst({ where: { id: propertyId, userId: owner }, select: availabilityFields });
+  const property = await db.property.findFirst({ where: { id: propertyId, userId: owner, financialModel: { not: "parking" } }, select: availabilityFields });
   return !!property && evaluatePropertyAvailability(property, query).dateStatus === "available";
 }
 
@@ -52,7 +52,7 @@ export async function rentHomeAvailabilityCalendar(propertyId: number): Promise<
   if (!owner) return null;
   const [listing, property] = await Promise.all([
     prisma.rentHomeListing.findUnique({ where: { propertyId }, select: { published: true } }),
-    prisma.property.findFirst({ where: { id: propertyId, userId: owner, isPaused: false }, select: availabilityFields }),
+    prisma.property.findFirst({ where: { id: propertyId, userId: owner, financialModel: { not: "parking" }, isPaused: false }, select: availabilityFields }),
   ]);
   if (!property || !listing?.published) return null;
 
@@ -81,7 +81,7 @@ export async function rentHomeCatalog(query?: ReturnType<typeof rentHomeDates>, 
   if (!owner) return [];
   const listings = await prisma.rentHomeListing.findMany({ where: { published: true } });
   const properties = await prisma.property.findMany({
-    where: { id: { in: listings.map((item) => item.propertyId) }, userId: owner, isPaused: false },
+    where: { id: { in: listings.map((item) => item.propertyId) }, userId: owner, financialModel: { not: "parking" }, isPaused: false },
     select: { id: true, name: true, pricingProfile: { select: { building: true } }, checkInTime: true, checkOutTime: true },
     orderBy: { name: "asc" },
   });
@@ -94,7 +94,7 @@ export async function rentHomeCatalog(query?: ReturnType<typeof rentHomeDates>, 
   const candidates = catalog.filter((property) => includeSmaller || property.details.capacity >= (query.guests ?? 1));
   if (!candidates.length) return [];
   const availability = await prisma.property.findMany({
-    where: { id: { in: candidates.map(({ id }) => id) }, userId: owner, isPaused: false },
+    where: { id: { in: candidates.map(({ id }) => id) }, userId: owner, financialModel: { not: "parking" }, isPaused: false },
     select: availabilityFields,
   });
   const now = new Date();

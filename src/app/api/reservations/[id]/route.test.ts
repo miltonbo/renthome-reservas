@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   getSession: vi.fn(),
   canManageProperty: vi.fn(),
   logAudit: vi.fn(),
+  propertyFindUnique: vi.fn(),
   reservationFindUnique: vi.fn(),
   reservationFindFirst: vi.fn(),
   reservationFindMany: vi.fn(),
@@ -35,6 +36,7 @@ vi.mock("@/lib/bcb-exchange-rate", () => ({
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    property: { findUnique: mocks.propertyFindUnique },
     rentHomeRequest: { findUnique: mocks.rentHomeRequestFindUnique },
     reservation: {
       findUnique: mocks.reservationFindUnique,
@@ -87,6 +89,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   mocks.getSession.mockResolvedValue({ userId: 3, role: "user" });
   mocks.canManageProperty.mockResolvedValue(true);
+  mocks.propertyFindUnique.mockResolvedValue({ financialModel: "operator_split" });
   // PATCH loads the reservation once for authorization and once to
   // resolve an omitted date boundary. Both reads see the same row.
   mocks.reservationFindUnique.mockResolvedValue(original);
@@ -109,6 +112,20 @@ it("preserves a confirmed RentHome website price", async () => {
   mocks.rentHomeRequestFindUnique.mockResolvedValue({ totalMinor: 50500 });
   const response = await PATCH(patchRequest({ totalPrice: 500 }), patchParams());
   expect(response.status).toBe(409);
+  expect(mocks.reservationUpdate).not.toHaveBeenCalled();
+});
+
+it("rejects moving an accommodation to a different building while it has a linked parking reservation", async () => {
+  mocks.reservationFindUnique.mockResolvedValue({
+    ...original,
+    property: { name: "Sky Elite 331", userId: 3, financialModel: "operator_split" },
+    parkingReservations: [{ property: { name: "Sky Elite Parqueo 31", userId: 3 } }],
+  });
+  mocks.propertyFindUnique.mockResolvedValue({ name: "Luxe Suites 113", userId: 3, financialModel: "owner_fee" });
+
+  const response = await PATCH(patchRequest({ propertyId: 22 }), patchParams());
+
+  expect(response.status).toBe(400);
   expect(mocks.reservationUpdate).not.toHaveBeenCalled();
 });
 

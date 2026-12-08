@@ -67,6 +67,8 @@ export interface Reservation {
   cancellationReason?: string | null;
   cancelledAt?: string | null;
   settledManuallyAt?: string | null;
+  parkingForCalendarEventId?: number | null;
+  parkingForReservationId?: number | null;
   extensionOfId?: number | null;
   bookingOriginalPropertyId?: number | null;
   bookingOriginalProperty?: { id: number; name: string } | null;
@@ -110,7 +112,7 @@ export interface Property {
   cleaningEnabled: boolean; // master toggle for buffer / sameDayCleaning / potentialCleaning / unbookable computation
   isPaused?: boolean;
   financialOperator?: "deysi" | "milton";
-  financialModel?: "operator_split" | "owner_fee";
+  financialModel?: "operator_split" | "owner_fee" | "parking";
   managementFeeBps?: number;
   managementFixedFeeMinor?: number;
   managementLaundryFeeMinor?: number;

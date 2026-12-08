@@ -22,6 +22,9 @@ import { PaymentReceiptButton } from "@/components/payment-receipt-button";
 import { groupContinuousClosedDateOverrides } from "@/lib/date-overrides";
 import { useOfficialExchangeRate } from "@/lib/use-official-exchange-rate";
 import { reservationNights } from "@/lib/reservation-dates";
+import { sameRentHomeBuilding } from "@/lib/renthome-buildings";
+import { ParkingStayPicker } from "@/components/parking-stay-picker";
+import { parkingStayGuestName, parkingStayReference, type ParkingStayOption } from "@/lib/parking-stay";
 
 interface CopyShape {
   dateLocale: string;
@@ -245,6 +248,7 @@ export interface CalendarEvent {
 }
 
 export interface UnifiedStay {
+  calendarEventId?: number;
   start: Date;
   end: Date;
   name: string;
@@ -511,7 +515,7 @@ export function buildUnifiedStays(p: Property, events: CalendarEvent[]): Unified
     if (reservationDateKeys.has(dateKey) && isGenericIcalName(ev.summary || "")) continue;
     const start = reservationLocalDate(ev.startDate);
     const end = reservationLocalDate(ev.endDate);
-    stays.push({ start, end, name: friendlyIcalName(ev.summary, ev.platform), platform: ev.platform, uid: ev.uid,
+    stays.push({ start, end, name: friendlyIcalName(ev.summary, ev.platform), platform: ev.platform, uid: ev.uid, calendarEventId: ev.id,
       hasMissingAirbnbDetails: normalizedPlatform(ev.platform) === "airbnb" });
   }
 
@@ -653,6 +657,8 @@ interface DashboardProps {
     extensionOfId?: number | null;
     note?: string | null;
     bookingOriginalPropertyId?: number | null;
+    parkingForCalendarEventId?: number | null;
+    parkingForReservationId?: number | null;
   }) => Promise<{ ok: boolean; error?: string }>;
   onUpdateReservation?: (id: number, data: {
     name?: string; checkIn?: string; checkOut?: string; platform?: string;
@@ -665,6 +671,8 @@ interface DashboardProps {
     parkingCurrency?: "BOB" | "USD";
     note?: string | null;
     bookingOriginalPropertyId?: number | null;
+    parkingForCalendarEventId?: number | null;
+    parkingForReservationId?: number | null;
     settledManually?: boolean;
   }) => Promise<{ ok: boolean; error?: string }>;
   onCancelReservation?: (id: number, reason?: string, refunds?: Array<{ amount: number; currency: "BOB" | "USD"; paymentMethod: string; paidBy: "deysi" | "milton" }>) => Promise<{ ok: boolean; error?: string }>;
@@ -704,6 +712,36 @@ export function Dashboard({
     selectedProperty?.id || (properties.length > 0 ? properties[0].id : "")
   );
   const [formPlatform, setFormPlatform] = useState("direct");
+  const [formParkingStayKey, setFormParkingStayKey] = useState("");
+  const [allSyncedEvents, setAllSyncedEvents] = useState<Record<number, CalendarEvent[]>>({});
+  const formProperty = properties.find(({ id }) => id === formPropertyId);
+  const formIsParking = formProperty?.financialModel === "parking";
+  const parkingStayOptions = useMemo<ParkingStayOption[]>(() => {
+    if (!formIsParking || !formProperty) return [];
+    return properties.filter((property) =>
+      property.financialModel !== "parking" && property.userId === formProperty.userId &&
+      sameRentHomeBuilding(formProperty.name, property.name)
+    ).flatMap((property) => {
+      const airbnbEvents = (allSyncedEvents[property.id] || []).filter(({ platform }) => normalizedPlatform(platform) === "airbnb");
+      // Preserve a selected imported event in the form if a named local reservation
+      // has since replaced it in the list of stays.
+      const selectedEvent = airbnbEvents.find((event) => `airbnb:${event.id}` === formParkingStayKey);
+      const stays = buildUnifiedStays(property, airbnbEvents);
+      if (selectedEvent && !isAvailabilityBlock(selectedEvent) && !stays.some(({ calendarEventId }) => calendarEventId === selectedEvent.id)) {
+        stays.push({
+          start: reservationLocalDate(selectedEvent.startDate), end: reservationLocalDate(selectedEvent.endDate),
+          name: selectedEvent.summary, platform: selectedEvent.platform, calendarEventId: selectedEvent.id,
+        });
+      }
+      return stays.map((stay) => ({
+        key: stay.reservationId ? `reservation:${stay.reservationId}` : `airbnb:${stay.calendarEventId}`,
+        propertyName: property.name,
+        name: parkingStayGuestName(stay.name, stay.platform),
+        checkIn: toLocalDateStr(stay.start),
+        checkOut: toLocalDateStr(stay.end),
+      }));
+    }).sort((a, b) => b.checkIn.localeCompare(a.checkIn));
+  }, [allSyncedEvents, formIsParking, formParkingStayKey, formProperty, properties]);
   const [formBookingOriginalPropertyId, setFormBookingOriginalPropertyId] = useState<number | "">("");
   const [activeBookingAlertId, setActiveBookingAlertId] = useState<number | null>(null);
   const [bookingAlertRefreshKey, setBookingAlertRefreshKey] = useState(0);
@@ -753,7 +791,6 @@ export function Dashboard({
   const [refundPaidBy, setRefundPaidBy] = useState<"deysi" | "milton">("deysi");
   const [priceSource, setPriceSource] = useState<"nightly" | "total">("nightly");
   const [parkingPriceSource, setParkingPriceSource] = useState<"nightly" | "total">("nightly");
-  const [allSyncedEvents, setAllSyncedEvents] = useState<Record<number, CalendarEvent[]>>({});
   const [allLinks, setAllLinks] = useState<Record<number, CalendarLink[]>>({});
   const [allOverrides, setAllOverrides] = useState<Record<number, DateOverride[]>>({});
   const [loadingCalendarData, setLoadingCalendarData] = useState(false);
@@ -910,6 +947,7 @@ export function Dashboard({
   // Airbnb remains available whenever it is linked; brand-new accounts get it
   // as a sensible fallback alongside the fixed manual channels.
   const formPlatformOptions = useMemo<string[]>(() => {
+    if (formIsParking) return ["direct"];
     const linked = new Set(
       linkedPlatformSlugs.length > 0
         ? [...linkedPlatformSlugs, "booking", "vrbo"]
@@ -927,7 +965,7 @@ export function Dashboard({
     }
     ordered.push("direct");
     return ordered;
-  }, [linkedPlatformSlugs]);
+  }, [formIsParking, linkedPlatformSlugs]);
 
   // Keep formPlatform in the available set; if it drops out (rare —
   // user removed the only link of that type), reset to the first option.
@@ -1250,14 +1288,14 @@ export function Dashboard({
   const formTotals = useMemo(() => {
     const totals = { BOB: 0, USD: 0 };
     totals[formPriceCurrency] += moneyValue(formTotalPrice) || 0;
-    if (!formExtensionOfId) totals[formGuaranteeCurrency] += moneyValue(formGuarantee) || 0;
+    if (!formIsParking && !formExtensionOfId) totals[formGuaranteeCurrency] += moneyValue(formGuarantee) || 0;
     return totals;
-  }, [formPriceCurrency, formTotalPrice, formGuaranteeCurrency, formGuarantee, formExtensionOfId]);
+  }, [formPriceCurrency, formTotalPrice, formGuaranteeCurrency, formGuarantee, formExtensionOfId, formIsParking]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formName.trim() || !formCheckIn || !formCheckOut || !formPropertyId || savingReservation) return;
-    if (formPlatform === "booking" && !formEditingId && !formBookingOriginalPropertyId) {
+    if (!formIsParking && formPlatform === "booking" && !formEditingId && !formBookingOriginalPropertyId) {
       setReservationSaveError("Selecciona el departamento para el que Booking recibió originalmente la reserva.");
       return;
     }
@@ -1268,18 +1306,20 @@ export function Dashboard({
       propertyId: Number(formPropertyId),
       checkIn: formCheckIn,
       checkOut: formCheckOut,
-      platform: formPlatform,
+      platform: formIsParking ? "direct" : formPlatform,
       nightlyPrice: moneyValue(formNightlyPrice),
       totalPrice: moneyValue(formTotalPrice),
       priceCurrency: formPriceCurrency,
-      guaranteeAmount: moneyValue(formGuarantee),
+      guaranteeAmount: formIsParking ? null : moneyValue(formGuarantee),
       guaranteeCurrency: "BOB" as const,
-      hasParking: formHasParking,
-      parkingNightlyPrice: formHasParking ? moneyValue(formParkingNightlyPrice) : null,
-      parkingTotalPrice: formHasParking ? moneyValue(formParkingTotalPrice) : null,
+      hasParking: !formIsParking && formHasParking,
+      parkingForReservationId: formIsParking && formParkingStayKey.startsWith("reservation:") ? Number(formParkingStayKey.split(":")[1]) : null,
+      parkingForCalendarEventId: formIsParking && formParkingStayKey.startsWith("airbnb:") ? Number(formParkingStayKey.split(":")[1]) : null,
+      parkingNightlyPrice: !formIsParking && formHasParking ? moneyValue(formParkingNightlyPrice) : null,
+      parkingTotalPrice: !formIsParking && formHasParking ? moneyValue(formParkingTotalPrice) : null,
       parkingCurrency: formParkingCurrency,
-      note: formNote.trim() || null,
-      bookingOriginalPropertyId: formPlatform === "booking" && formBookingOriginalPropertyId ? Number(formBookingOriginalPropertyId) : null,
+      note: formIsParking ? undefined : formNote.trim() || null,
+      bookingOriginalPropertyId: !formIsParking && formPlatform === "booking" && formBookingOriginalPropertyId ? Number(formBookingOriginalPropertyId) : null,
     };
     const result = formEditingId && onUpdateReservation
       ? await onUpdateReservation(formEditingId, reservationData).catch(() => ({ ok: false, error: "No se pudo conectar con el servidor." }))
@@ -1365,6 +1405,7 @@ export function Dashboard({
     setFormPriceCurrency(inspectedContext.root.priceCurrency || "BOB");
     setFormGuarantee("");
     setFormHasParking(Boolean(inspectedContext.root.hasParking));
+    setFormParkingStayKey(parkingStayReference(inspectedContext.root));
     setFormParkingNightlyPrice(inspectedContext.root.parkingNightlyPrice == null ? "" : formatMoneyInput(inspectedContext.root.parkingNightlyPrice));
     setFormParkingTotalPrice(inspectedContext.root.parkingTotalPrice == null ? "" : formatMoneyInput(inspectedContext.root.parkingTotalPrice));
     setFormParkingCurrency(inspectedContext.root.parkingCurrency || inspectedContext.root.priceCurrency || "BOB");
@@ -1417,6 +1458,7 @@ export function Dashboard({
     setFormGuarantee(reservation.guaranteeAmount == null ? "" : formatMoneyInput(reservation.guaranteeAmount));
     setFormGuaranteeCurrency("BOB");
     setFormHasParking(Boolean(reservation.hasParking));
+    setFormParkingStayKey(parkingStayReference(reservation));
     setFormParkingNightlyPrice(reservation.parkingNightlyPrice == null ? "" : formatMoneyInput(reservation.parkingNightlyPrice));
     setFormParkingTotalPrice(reservation.parkingTotalPrice == null ? "" : formatMoneyInput(reservation.parkingTotalPrice));
     setFormParkingCurrency(reservation.parkingCurrency || reservation.priceCurrency || "BOB");
@@ -1468,19 +1510,34 @@ export function Dashboard({
   }, [inspectedContext, movementMethod]);
 
   const movementReceiver = movementRecipient?.reservationId === inspectedReservationId ? movementRecipient.person
+    : inspectedContext?.property.financialModel === "parking" ? inspectedContext.property.financialOperator ?? "milton"
     : inspectedContext?.property.financialModel === "owner_fee" && inspectedContext.property.managementBeneficiary === "milton" ? "milton" : "deysi";
 
+  const inspectedParking = inspectedContext?.property.financialModel === "parking";
+  const linkedAccommodationId = inspectedParking ? inspectedContext.selected.parkingForReservationId : null;
+  const linkedAccommodation = linkedAccommodationId ? properties.find(({ reservations }) =>
+    reservations.some(({ id }) => id === linkedAccommodationId)
+  ) : null;
+  const linkedCalendarEventId = inspectedParking ? inspectedContext.selected.parkingForCalendarEventId : null;
+  const linkedCalendarProperty = linkedCalendarEventId ? properties.find(({ id }) =>
+    allSyncedEvents[id]?.some((event) => event.id === linkedCalendarEventId)
+  ) : null;
+  const visibleMovements = inspectedContext?.selected.moneyMovements?.filter(
+    (movement) => inspectedParking || movement.type !== "parking",
+  ) ?? [];
+  const paymentType = inspectedParking ? "lodging" : movementType;
+  const requiresMovementNote = paymentType === "additional";
   const saveAdditionalIncome = async (reservationId: number) => {
     const amount = Number(movementAmount);
-    if (!Number.isFinite(amount) || amount <= 0 || (movementType === "additional" && !movementNote.trim())) return;
+    if (!Number.isFinite(amount) || amount <= 0 || (requiresMovementNote && !movementNote.trim())) return;
     setSavingMovement(true);
     setMovementError("");
     const response = await fetch(`/api/reservations/${reservationId}/money-movements`, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        type: movementType, amount, currency: movementCurrency,
+        type: paymentType, amount, currency: movementCurrency,
         paymentMethod: movementMethod, receivedBy: movementReceiver,
-        note: movementNote.trim(),
+        note: inspectedParking ? undefined : movementNote.trim(),
       }),
     });
     setSavingMovement(false);
@@ -1524,15 +1581,17 @@ export function Dashboard({
 
   const deleteMoneyMovement = async (movementId: number) => {
     if (deletingMovementId != null) return;
-    setDeletingMovementId(movementId); setMovementError("");
-    const response = await fetch(`/api/money-movements/${movementId}`, { method: "DELETE" });
-    setDeletingMovementId(null);
-    if (!response.ok) {
-      const body = await response.json().catch(() => ({}));
-      setMovementError(body.error || "No se pudo eliminar el ingreso.");
-      return;
+    setDeletingMovementId(movementId);
+    setMovementError("");
+    try {
+      const response = await fetch(`/api/money-movements/${movementId}`, { method: "DELETE" });
+      if (!response.ok) throw new Error("No se pudo eliminar el cobro.");
+      await onRefresh?.();
+    } catch {
+      setMovementError("No se pudo eliminar el cobro.");
+    } finally {
+      setDeletingMovementId(null);
     }
-    await onRefresh?.();
   };
 
   const saveImportedAirbnb = async (propertyId: number, stay: MasterCalendarStay) => {
@@ -1574,12 +1633,15 @@ export function Dashboard({
     id: property.id,
     name: property.name,
     isPaused: property.isPaused,
+    isParking: property.financialModel === "parking",
     stays: buildMasterCalendarStays(property, allSyncedEvents[property.id] || [], allOverrides[property.id] || []),
     syncError: (allLinks[property.id] || []).some((link) => Boolean(link.lastError)),
   })), [properties, calendarOnlyProperties, allSyncedEvents, allLinks, allOverrides]);
 
   const openReservationFormForProperty = (propertyId: number) => {
     setFormPropertyId(propertyId);
+    setFormParkingStayKey("");
+    setFormPriceCurrency("BOB");
     setFormName("");
     setFormCheckIn("");
     setFormCheckOut("");
@@ -2386,7 +2448,7 @@ export function Dashboard({
               {inspectedContext.selected.platform === "booking" && <div><div className="text-xs text-[var(--ink-4)]">Departamento que recibió la reserva</div><div className="font-medium">{properties.find((property) => property.id === inspectedContext.selected.bookingOriginalPropertyId)?.name || inspectedContext.selected.bookingOriginalProperty?.name || inspectedContext.property.name}</div></div>}
 
               <section className="col-span-2 rounded-xl border border-[var(--line)] bg-[var(--bg)] p-3" aria-labelledby="reservation-stay-heading">
-                <h3 id="reservation-stay-heading" className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-[var(--ink-4)]">Estadía</h3>
+                <h3 id="reservation-stay-heading" className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-[var(--ink-4)]">{inspectedParking ? "Período del parqueo" : "Estadía"}</h3>
                 <div className="grid grid-cols-3 gap-x-2">
                   <div><div className="text-xs text-[var(--ink-4)]">Ingreso</div><div className="font-semibold text-[var(--ink)]">{new Date(`${reservationDateKey(inspectedContext.selected.checkIn)}T12:00:00`).toLocaleDateString("es-BO")}</div></div>
                   <div><div className="text-xs text-[var(--ink-4)]">Salida</div><div className="font-semibold text-[var(--ink)]">{new Date(`${reservationDateKey(inspectedContext.selected.checkOut)}T12:00:00`).toLocaleDateString("es-BO")}</div></div>
@@ -2394,17 +2456,30 @@ export function Dashboard({
                 </div>
               </section>
 
-              <div className="col-span-2 flex flex-wrap items-center gap-2">
+              {linkedAccommodation && <div className="col-span-2">
+                <div className="text-xs text-[var(--ink-4)]">Alojamiento vinculado</div>
+                <button type="button" className="font-semibold text-[var(--brand-orange)] hover:underline" onClick={() => {
+                  setSettlementWarning("");
+                  setInspectedReservationId(linkedAccommodationId ?? null);
+                }}>{linkedAccommodation.name}</button>
+              </div>}
+
+              {linkedCalendarProperty && <div className="col-span-2">
+                <div className="text-xs text-[var(--ink-4)]">Alojamiento vinculado</div>
+                <div className="font-medium">Airbnb · {linkedCalendarProperty.name}</div>
+              </div>}
+
+              {!inspectedParking && <div className="col-span-2 flex flex-wrap items-center gap-2">
                 <button type="button" aria-haspopup="dialog" onClick={() => openTimeEditor({ propertyId: inspectedContext.property.id, reservationId: inspectedContext.selected.id })}
                   className="min-h-11 rounded-lg border border-[var(--line-2)] px-3 text-sm font-semibold hover:bg-[var(--bg-3)]">Modificar horarios</button>
                 <CalendarCheckoutButton key={inspectedContext.selected.id} propertyId={inspectedContext.property.id}
                   date={reservationDateKey(inspectedContext.selected.checkOut)} stay={{ reservationId: inspectedContext.selected.id }} />
-              </div>
+              </div>}
 
               <section className="col-span-2 rounded-xl border border-[var(--line)] bg-[var(--bg)] p-3" aria-labelledby="reservation-amounts-heading">
                 <h3 id="reservation-amounts-heading" className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-[var(--ink-4)]">Importes de la reserva</h3>
                 <div className="grid grid-cols-3 gap-x-2">
-                  <div><div className="text-xs text-[var(--ink-4)]">Hospedaje</div><div className="font-semibold text-[var(--ink)]">{inspectedContext.selected.totalPrice != null ? `${inspectedContext.selected.priceCurrency === "USD" ? "USD" : "Bs"} ${inspectedContext.selected.totalPrice}` : "Sin monto"}</div></div>
+                  <div><div className="text-xs text-[var(--ink-4)]">{inspectedParking ? "Parqueo" : "Hospedaje"}</div><div className="font-semibold text-[var(--ink)]">{inspectedContext.selected.totalPrice != null ? `${inspectedContext.selected.priceCurrency === "USD" ? "USD" : "Bs"} ${inspectedContext.selected.totalPrice}` : "Sin monto"}</div></div>
                   <div><div className="text-xs text-[var(--ink-4)]">Precio por noche</div><div className="font-semibold text-[var(--ink)]">{inspectedContext.selectedNightlyPrice != null ? `${inspectedContext.selected.priceCurrency === "USD" ? "USD" : "Bs"} ${inspectedContext.selectedNightlyPrice.toLocaleString("es-BO", { maximumFractionDigits: 2 })}` : "Sin monto"}</div></div>
                   <div><div className="text-xs text-[var(--ink-4)]">Garantía</div><div className="font-semibold text-[var(--ink)]">{inspectedContext.selected.extensionOfId ? "Se mantiene la garantía inicial" : `${inspectedContext.selected.guaranteeCurrency === "USD" ? "USD" : "Bs"} ${inspectedContext.selected.guaranteeAmount ?? 0}`}</div></div>
                 </div>
@@ -2419,9 +2494,32 @@ export function Dashboard({
               {settlementWarning && <div role="alert" className="mt-3 rounded-lg border border-amber-400/50 bg-amber-400/10 px-3 py-2 text-xs leading-relaxed text-amber-700 dark:text-amber-300">{settlementWarning}</div>}
               {inspectedContext.selected.platform !== "airbnb" && <button type="button" disabled={savingSettlement} onClick={toggleManualSettlement} className="mt-3 w-full rounded-lg border border-emerald-500/40 px-3 py-2 text-xs font-semibold text-emerald-500 hover:bg-emerald-500/10 disabled:opacity-50">{savingSettlement ? "Guardando…" : inspectedContext.selectedFinancials.manuallySettled ? "Quitar marca de saldado" : "Marcar este tramo como saldado"}</button>}
             </div>
-            {(inspectedContext.selected.moneyMovements?.some((movement) => movement.type !== "parking") || false) && <div className="mt-4 rounded-xl border border-[var(--line)] bg-[var(--bg-2)] p-3">
-              <div className="mb-2 text-xs font-semibold text-[var(--ink-2)]">Dinero recibido</div>
-              <div className="space-y-2">{inspectedContext.selected.moneyMovements!.filter((movement) => movement.type !== "parking").map((movement) => <div key={movement.id} className="flex items-start justify-between gap-3 text-xs"><div><span className={`font-medium ${movement.amountMinor < 0 ? "text-red-400" : "text-[var(--ink)]"}`}>{movement.currency === "USD" ? "USD" : "Bs"} {(movement.amountMinor / 100).toLocaleString("es-BO", { maximumFractionDigits: 2 })}</span><span className="ml-2 rounded bg-[var(--bg-3)] px-1.5 py-0.5 font-medium text-[var(--ink-2)]">{MOVEMENT_TYPE_LABELS[movement.type] || movement.type}</span><span className="ml-2 text-[var(--ink-4)]">{movement.paymentMethod === "cash" ? "Efectivo" : movement.paymentMethod === "transfer" ? "Transferencia" : movement.paymentMethod === "qpos" ? "QPos" : movement.paymentMethod.toUpperCase()}</span>{movement.note && <p className="mt-0.5 text-[var(--ink-3)]">{movement.note}</p>}</div><div className="flex shrink-0 items-center gap-2"><span className="capitalize text-[var(--ink-4)]">{movement.receivedBy || "Distribución Airbnb"}</span><button type="button" disabled={deletingMovementId != null} onClick={() => deleteMoneyMovement(movement.id)} className="flex h-5 w-5 items-center justify-center rounded-full text-[var(--ink-4)] hover:bg-red-500/15 hover:text-red-400 disabled:opacity-40" aria-label={`Eliminar ingreso de ${movement.currency === "USD" ? "USD" : "Bs"} ${Math.abs(movement.amountMinor / 100)}`} title="Eliminar este registro">×</button></div></div>)}</div>
+            {visibleMovements.length > 0 && <div className="mt-4 rounded-xl border border-[var(--line)] bg-[var(--bg-2)] p-3">
+              <div className="mb-2 text-xs font-semibold text-[var(--ink-2)]">{inspectedParking ? "Cobros registrados" : "Dinero recibido"}</div>
+              <ul className="divide-y divide-[var(--line-2)]">
+                {visibleMovements.map((movement) => {
+                  const currency = movement.currency === "USD" ? "USD" : "Bs";
+                  const amount = (movement.amountMinor / 100).toLocaleString("es-BO", { maximumFractionDigits: 2 });
+                  const concept = inspectedParking && movement.type === "lodging" ? "Parqueo" : MOVEMENT_TYPE_LABELS[movement.type] || movement.type;
+                  return <li key={movement.id} className="flex items-center justify-between gap-2 py-1 text-xs">
+                    <div className="min-w-0">
+                      <span className={movement.amountMinor < 0 ? "font-medium text-red-500" : "font-medium text-[var(--ink)]"}>{currency} {amount}</span>
+                      <span className="ml-2 rounded bg-[var(--bg-3)] px-1.5 py-0.5 font-medium text-[var(--ink-2)]">{concept}</span>
+                      <span className="ml-2 text-[var(--ink-3)]">{movement.paymentMethod === "cash" ? "Efectivo" : movement.paymentMethod === "transfer" ? "Transferencia" : movement.paymentMethod === "qpos" ? "QPos" : movement.paymentMethod.toUpperCase()}</span>
+                      {inspectedParking && <span className="ml-2 text-[var(--ink-3)]">{new Date(movement.occurredAt).toLocaleDateString("es-BO", { timeZone: "America/La_Paz" })}</span>}
+                      {movement.note && <p className="mt-0.5 text-[var(--ink-3)]">{movement.note}</p>}
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <span className="capitalize text-[var(--ink-3)]">{movement.receivedBy || "Distribución Airbnb"}</span>
+                      <button type="button" disabled={deletingMovementId != null} onClick={() => deleteMoneyMovement(movement.id)}
+                        className={inspectedParking ? "min-h-10 rounded-md border border-red-500/30 px-2 font-semibold text-red-600 hover:bg-red-500/10 disabled:opacity-50 dark:text-red-400" : "grid size-5 place-items-center rounded-full text-[var(--ink-4)] hover:bg-red-500/15 hover:text-red-400 disabled:opacity-40"}
+                        aria-label={`Eliminar ${inspectedParking ? "cobro" : "ingreso"} de ${currency} ${amount}`} title="Eliminar este registro">
+                        {inspectedParking ? deletingMovementId === movement.id ? "Eliminando…" : "Eliminar" : "×"}
+                      </button>
+                    </div>
+                  </li>;
+                })}
+              </ul>
             </div>}
             <details key={inspectedContext.selected.id} className="group mt-4 rounded-xl border border-[var(--line)]">
               <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 rounded-xl px-3 text-sm font-semibold text-[var(--ink)] hover:bg-[var(--bg-3)] [&::-webkit-details-marker]:hidden">
@@ -2430,16 +2528,16 @@ export function Dashboard({
               </summary>
               <div className="border-t border-[var(--line-2)] px-3 pb-3">
               <div className="mt-2 grid grid-cols-2 gap-2">
-                <select aria-label="Concepto del pago" disabled={movementMethod === "airbnb"} value={movementType} onChange={(e) => setMovementType(e.target.value as typeof movementType)} className="col-span-2 h-9 rounded-lg border border-[var(--line-2)] bg-[var(--bg-2)] px-2 text-xs disabled:opacity-70"><option value="lodging">Hospedaje</option><option value="additional">Ingreso adicional</option></select>
+                {!inspectedParking && <select aria-label="Concepto del pago" disabled={movementMethod === "airbnb"} value={movementType} onChange={(e) => setMovementType(e.target.value as typeof movementType)} className="col-span-2 h-9 rounded-lg border border-[var(--line-2)] bg-[var(--bg-2)] px-2 text-xs disabled:opacity-70"><option value="lodging">Hospedaje</option><option value="additional">Ingreso adicional</option></select>}
                 <select aria-label="Método de pago" value={movementMethod} onChange={(e) => selectMovementMethod(e.target.value)} className="h-9 rounded-lg border border-[var(--line-2)] bg-[var(--bg-2)] px-2 text-xs"><option value="qr">QR</option><option value="cash">Efectivo</option>{inspectedContext.selected.platform === "airbnb" && <option value="airbnb">Airbnb</option>}<option value="takenos">Takenos</option><option value="qpos">QPos</option><option value="binance">Binance</option><option value="transfer">Transferencia</option><option value="sepa">SEPA</option></select>
                 <div className="flex"><select aria-label="Moneda del ingreso" disabled={movementMethod !== "cash"} value={movementCurrency} onChange={(e) => setMovementCurrency(e.target.value as "BOB" | "USD")} className="h-9 rounded-l-lg border border-r-0 border-[var(--line-2)] bg-[var(--bg-2)] px-2 text-xs disabled:opacity-70"><option value="BOB">Bs</option><option value="USD">USD</option></select><input aria-label="Monto recibido" type="number" min="0.01" step="0.01" value={movementAmount} onChange={(e) => setMovementAmount(e.target.value)} className="h-9 min-w-0 flex-1 rounded-r-lg border border-[var(--line-2)] bg-[var(--bg-2)] px-2 text-xs" placeholder="Monto" /></div>
-                {movementMethod === "airbnb" ? <div className="flex h-9 items-center rounded-lg border border-[var(--line-2)] bg-[var(--bg-2)] px-2 text-xs text-[var(--ink-3)]">Distribución automática</div> : <select aria-label="Persona que recibió" value={movementReceiver} onChange={(e) => setMovementRecipient({ reservationId: inspectedReservationId, person: e.target.value as "deysi" | "milton" })} className="h-9 rounded-lg border border-[var(--line-2)] bg-[var(--bg-2)] px-2 text-xs"><option value="deysi">Deysi</option><option value="milton">Milton</option></select>}
-                <input aria-label="Nota del ingreso" value={movementNote} onChange={(e) => setMovementNote(e.target.value)} className="h-9 rounded-lg border border-[var(--line-2)] bg-[var(--bg-2)] px-2 text-xs" placeholder={movementType === "additional" ? "Motivo obligatorio" : "Nota opcional"} />
+                {movementMethod === "airbnb" ? <div className="flex h-9 items-center rounded-lg border border-[var(--line-2)] bg-[var(--bg-2)] px-2 text-xs text-[var(--ink-3)]">Distribución automática</div> : <select aria-label="Persona que recibió" value={movementReceiver} onChange={(e) => setMovementRecipient({ reservationId: inspectedReservationId, person: e.target.value as "deysi" | "milton" })} className={`h-9 rounded-lg border border-[var(--line-2)] bg-[var(--bg-2)] px-2 text-xs ${inspectedParking ? "col-span-2" : ""}`}><option value="deysi">Deysi</option><option value="milton">Milton</option></select>}
+                {!inspectedParking && <input aria-label="Nota del ingreso" value={movementNote} onChange={(e) => setMovementNote(e.target.value)} className="h-9 rounded-lg border border-[var(--line-2)] bg-[var(--bg-2)] px-2 text-xs" placeholder={requiresMovementNote ? "Motivo obligatorio" : "Nota opcional"} />}
               </div>
-              {movementError && <p className="mt-2 text-xs text-red-400">{movementError}</p>}
-              <button type="button" disabled={savingMovement || !movementAmount || (movementType === "additional" && !movementNote.trim())} onClick={() => saveAdditionalIncome(inspectedContext.selected.id)} className="mt-2 w-full rounded-lg bg-[var(--brand-orange)] px-3 py-2 text-xs font-semibold text-white disabled:opacity-45">{savingMovement ? "Registrando…" : "Registrar ingreso"}</button>
+              <button type="button" disabled={savingMovement || !movementAmount || (requiresMovementNote && !movementNote.trim())} onClick={() => saveAdditionalIncome(inspectedContext.selected.id)} className="mt-2 w-full rounded-lg bg-[var(--brand-orange)] px-3 py-2 text-xs font-semibold text-white disabled:opacity-45">{savingMovement ? "Registrando…" : "Registrar ingreso"}</button>
               </div>
             </details>
+            {movementError && <p role="alert" className="mt-2 text-xs text-red-600 dark:text-red-400">{movementError}</p>}
             <div className="mt-5 flex flex-wrap justify-end gap-2">
               <button type="button" disabled={downloadingReceiptId === inspectedContext.selected.id} onClick={downloadInspectedReceipt} className="rounded-lg border border-[var(--brand-orange)] px-3 py-2 text-sm font-semibold text-[var(--brand-orange)] hover:bg-[var(--brand-orange-soft)] disabled:opacity-50">{downloadingReceiptId === inspectedContext.selected.id ? "Generando…" : "Descargar comprobante"}</button>
               <PaymentReceiptButton
@@ -2544,7 +2642,7 @@ export function Dashboard({
 
       {showForm && (
         <ReservationFormDialog
-          title={formEditingId ? "Modificar reserva" : formExtensionOfId ? "Extender estadía" : "Nueva reserva confirmada"}
+          title={formIsParking ? (formEditingId ? "Modificar reserva de parqueo" : formExtensionOfId ? "Extender reserva de parqueo" : "Nueva reserva de parqueo") : formEditingId ? "Modificar reserva" : formExtensionOfId ? "Extender estadía" : "Nueva reserva confirmada"}
           description={formEditingId ? "Actualice únicamente los datos que necesite cambiar." : formExtensionOfId ? "Puede usar otro canal y otra tarifa; la garantía se mantiene." : "La unidad seleccionada será la asignación física real."}
           error={reservationSaveError}
           saving={savingReservation}
@@ -2555,16 +2653,23 @@ export function Dashboard({
         >
             <div className="grid gap-4 sm:grid-cols-2">
               <label className="sm:col-span-2">
-                <span className={reservationFieldLabel}>Departamento físico</span>
-                <select disabled={Boolean(formExtensionOfId)} value={formPropertyId} onChange={(e) => setFormPropertyId(Number(e.target.value))} className={reservationFieldControl + " disabled:opacity-70"}>
-                  {properties.map((property) => <option key={property.id} value={property.id}>{property.name}</option>)}
+                <span className={reservationFieldLabel}>{formIsParking ? "Parqueo" : "Departamento físico"}</span>
+                <select disabled={Boolean(formExtensionOfId)} value={formPropertyId} onChange={(e) => { setFormPropertyId(Number(e.target.value)); setFormParkingStayKey(""); }} className={reservationFieldControl + " disabled:opacity-70"}>
+                  {properties.filter((property) => !formEditingId || (property.financialModel === "parking") === formIsParking).map((property) => <option key={property.id} value={property.id}>{property.name}</option>)}
                 </select>
               </label>
+              {formIsParking && <ParkingStayPicker key={formPropertyId} options={parkingStayOptions} selectedKey={formParkingStayKey} disabled={Boolean(formExtensionOfId)} onSelect={(stay) => {
+                setFormParkingStayKey(stay?.key ?? "");
+                if (!stay) return;
+                setFormName(stay.name);
+                setFormCheckIn(stay.checkIn);
+                setFormCheckOut(stay.checkOut);
+              }} />}
               <label className="sm:col-span-2">
-                <span className="mb-1.5 block text-xs font-medium text-[var(--ink-3)]">Nombre del huésped o reserva</span>
-                <input autoFocus required value={formName} onChange={(e) => setFormName(e.target.value)} className="h-10 w-full rounded-lg border border-[var(--line-2)] bg-[var(--bg-2)] px-3 text-sm text-[var(--ink)] outline-none focus:border-[var(--brand-orange)]" placeholder="Ej. María Pérez" />
+                <span className={reservationFieldLabel}>{formIsParking ? "Nombre de quien reserva" : "Nombre del huésped o reserva"}</span>
+                <input autoFocus={!formIsParking} required readOnly={formIsParking && Boolean(formParkingStayKey)} value={formName} onChange={(e) => setFormName(e.target.value)} className={reservationFieldControl + " read-only:bg-[var(--bg-3)]"} placeholder="Ej. María Pérez" />
               </label>
-              <label>
+              {!formIsParking && <label>
                 <span className="mb-1.5 block text-xs font-medium text-[var(--ink-3)]">Canal</span>
                 <select value={formPlatform} onChange={(e) => { const platform = e.target.value; setFormPlatform(platform); if (platform === "airbnb" || platform === "booking") setFormPriceCurrency("USD"); if (platform !== "booking") setFormBookingOriginalPropertyId(""); }} className="h-10 w-full rounded-lg border border-[var(--line-2)] bg-[var(--bg-2)] px-3 text-sm text-[var(--ink)]">
                   {formPlatformOptions.map((platform) => (
@@ -2573,18 +2678,27 @@ export function Dashboard({
                     </option>
                   ))}
                 </select>
-              </label>
-              {formPlatform === "booking" && (
+              </label>}
+              {!formIsParking && formPlatform === "booking" && (
                 <label className="sm:col-span-2">
                   <span className="mb-1.5 block text-xs font-medium text-[var(--ink-3)]">Departamento que recibió la reserva</span>
                   <select required={!formEditingId} value={formBookingOriginalPropertyId} onChange={(e) => setFormBookingOriginalPropertyId(e.target.value ? Number(e.target.value) : "")} className="h-10 w-full rounded-lg border border-[var(--line-2)] bg-[var(--bg-2)] px-3 text-sm text-[var(--ink)]">
                     <option value="">{formEditingId ? "Sin especificar (reserva anterior)" : "Seleccionar departamento"}</option>
-                    {properties.map((property) => <option key={property.id} value={property.id}>{property.name}</option>)}
+                    {properties.filter(({ financialModel }) => financialModel !== "parking").map((property) => <option key={property.id} value={property.id}>{property.name}</option>)}
                   </select>
                   <span className="mt-1 block text-[11px] text-[var(--ink-4)]">La estadía física seguirá asignada al departamento indicado arriba; este dato define quién paga la comisión de Booking.</span>
                 </label>
               )}
-              <div>
+              {formIsParking ? <>
+                <label>
+                  <span className={reservationFieldLabel}>Inicio del parqueo</span>
+                  <input required type="date" disabled={Boolean(formExtensionOfId)} value={formCheckIn} onChange={(event) => setFormCheckIn(event.target.value)} className={reservationFieldControl} />
+                </label>
+                <label>
+                  <span className={reservationFieldLabel}>Fin del parqueo</span>
+                  <input required type="date" min={formCheckIn ? addCalendarDays(formCheckIn, 1) : undefined} value={formCheckOut} onChange={(event) => setFormCheckOut(event.target.value)} className={reservationFieldControl} />
+                </label>
+              </> : <div>
                 <span className="mb-1.5 block text-xs font-medium text-[var(--ink-3)]">Estadía</span>
                 {formExtensionOfId ? (
                   <div className="flex h-10 items-center gap-2 rounded-lg border border-[var(--line-2)] bg-[var(--bg-2)] px-3 text-sm">
@@ -2593,7 +2707,7 @@ export function Dashboard({
                     <input aria-label="Nueva fecha de salida" type="date" min={addCalendarDays(formCheckIn, 1)} value={formCheckOut} onClick={(event) => event.currentTarget.showPicker?.()} onChange={(e) => setFormCheckOut(e.target.value)} className="min-w-0 flex-1 cursor-pointer bg-transparent outline-none" />
                   </div>
                 ) : <DateSlider checkIn={formCheckIn} checkOut={formCheckOut} onChangeCheckIn={setFormCheckIn} onChangeCheckOut={setFormCheckOut} bookedDates={bookedDates} compact />}
-              </div>
+              </div>}
               <label>
                 <span className="mb-1.5 flex items-center justify-between text-xs font-medium text-[var(--ink-3)]">Precio por noche <select aria-label="Moneda del hospedaje" disabled={formPlatform === "airbnb" || formPlatform === "booking"} value={formPriceCurrency} onChange={(e) => setFormPriceCurrency(e.target.value as "BOB" | "USD")} className="rounded border border-[var(--line-2)] bg-[var(--bg)] px-1.5 py-0.5 text-[10px] disabled:cursor-not-allowed disabled:opacity-70"><option value="BOB">Bs</option><option value="USD">USD</option></select></span>
                 <div className="relative">
@@ -2628,7 +2742,7 @@ export function Dashboard({
                   />
                 </div>
               </label>
-              <label>
+              {!formIsParking && <label>
                 <span className="mb-1.5 flex items-center justify-between text-xs font-medium text-[var(--ink-3)]">Garantía {!formExtensionOfId && <span className="rounded bg-[var(--bg-3)] px-1.5 py-0.5 text-[10px]">Bs</span>}</span>
                 {formExtensionOfId ? (
                   <div className="flex h-10 items-center rounded-lg border border-[var(--line-2)] bg-[var(--bg-3)] px-3 text-xs text-[var(--ink-3)]">Se mantiene; no se cobra nuevamente</div>
@@ -2645,8 +2759,8 @@ export function Dashboard({
                     placeholder="0"
                   />
                 </div>}
-              </label>
-              <label className="sm:col-span-2">
+              </label>}
+              {!formIsParking && <label className="sm:col-span-2">
                 <span className="mb-1.5 block text-xs font-medium text-[var(--ink-3)]">Nota (opcional)</span>
                 <textarea
                   value={formNote}
@@ -2656,8 +2770,8 @@ export function Dashboard({
                   className="w-full resize-y rounded-lg border border-[var(--line-2)] bg-[var(--bg-2)] p-3 text-sm text-[var(--ink)] outline-none focus:border-[var(--brand-orange)]"
                   placeholder="Ej. Quiere entrar temprano o pagará en efectivo"
                 />
-              </label>
-              <ReservationFormTotal description="Estadía + garantía">
+              </label>}
+              <ReservationFormTotal description={formIsParking ? "Reserva de parqueo" : "Estadía + garantía"}>
                 {formTotals.BOB > 0 && <span className="block">Bs {formatMoneyInput(formTotals.BOB)}</span>}
                 {formTotals.USD > 0 && <span className="block">USD {formatMoneyInput(formTotals.USD)}</span>}
                 {formTotals.BOB === 0 && formTotals.USD === 0 && <span>Bs 0</span>}

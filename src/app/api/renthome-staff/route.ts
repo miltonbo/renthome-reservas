@@ -55,7 +55,7 @@ export async function PATCH(request: NextRequest) {
     : body.propertyId === undefined ? lead.assignedPropertyId : body.propertyId;
   if (!group && body.action !== "discard" && (!Number.isSafeInteger(target) || !target ||
     !(await canManageProperty(target, session.userId, session.role)) ||
-    !(await prisma.property.findFirst({ where: { id: target, userId: owner }, select: { id: true } })))) {
+    !(await prisma.property.findFirst({ where: { id: target, userId: owner, financialModel: { not: "parking" } }, select: { id: true } })))) {
     return NextResponse.json({ error: "Selecciona un departamento de RentHome." }, { status: 400 });
   }
   try {

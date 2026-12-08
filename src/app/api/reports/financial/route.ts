@@ -3,12 +3,12 @@ import ExcelJS from "exceljs";
 import { getSession } from "@/lib/auth";
 import { listAccessiblePropertyIds } from "@/lib/ownership";
 import { prisma } from "@/lib/prisma";
-import { bookingCommission, bookingCommissionLiability, financialAllocations, reconciliableMovementAmounts, segmentReconciliationStatus } from "@/lib/finance";
+import { bookingCommission, bookingCommissionLiability, financialAllocations, parkingCashPeriod, reconciliableMovementAmounts, segmentReconciliationStatus } from "@/lib/finance";
 import { loadAdministrationCheckouts } from "@/lib/administration";
 import { groupClosedDateOverrides } from "@/lib/date-overrides";
 import { ownerName, ownerReportBasis, ownerReservationAmounts, roundReportMoney } from "@/lib/owner-report";
 import { loadOwnerOccupancy } from "@/lib/owner-report-occupancy";
-import { rentHomeBuilding } from "@/lib/renthome-group";
+import { rentHomeBuilding } from "@/lib/renthome-buildings";
 
 export const dynamic = "force-dynamic";
 
@@ -168,21 +168,32 @@ export async function GET(request: NextRequest) {
   if (!period) return NextResponse.json({ error: "Rango de fechas inválido" }, { status: 400 });
 
   const accessibleIds = await listAccessiblePropertyIds(session.userId, session.role);
-  const activeRows = await prisma.property.findMany({ where: { id: { in: accessibleIds }, isPaused: false }, select: { id: true } });
+  const activeRows = await prisma.property.findMany({ where: { id: { in: accessibleIds }, isPaused: false }, select: { id: true, financialModel: true } });
   const activeIds = activeRows.map((row) => row.id);
   const requestedPropertyId = Number(request.nextUrl.searchParams.get("propertyId") || 0);
   const propertyIds = requestedPropertyId && activeIds.includes(requestedPropertyId) ? [requestedPropertyId] : activeIds;
   if (requestedPropertyId && !propertyIds.includes(requestedPropertyId)) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
+  const parkingIds = activeRows.filter((row) => row.financialModel === "parking" && propertyIds.includes(row.id)).map(({ id }) => id);
+  const parkingIdSet = new Set(parkingIds);
+  const accommodationIds = propertyIds.filter((id) => !parkingIdSet.has(id));
+  const parkingPeriod = parkingCashPeriod(period.from, period.toExclusive);
+
   const [properties, reservations, movements, calendarEvents, dateOverrides] = await Promise.all([
-    prisma.property.findMany({ where: { id: { in: propertyIds } }, select: { id: true, name: true, financialOperator: true, financialModel: true, managementFeeBps: true, managementFixedFeeMinor: true, managementLaundryFeeMinor: true, managementFixedFeeCurrency: true, managementBeneficiary: true, bookingCommissionPayer: true }, orderBy: { name: "asc" } }),
+    prisma.property.findMany({ where: { id: { in: propertyIds } }, select: { id: true, name: true, financialOperator: true, financialModel: true, managementFeeBps: true, managementFixedFeeMinor: true, managementLaundryFeeMinor: true, monthlyRentMinor: true, managementFixedFeeCurrency: true, managementBeneficiary: true, bookingCommissionPayer: true }, orderBy: { name: "asc" } }),
     prisma.reservation.findMany({
-      where: financialReservationPeriodWhere(propertyIds, period.from, period.toExclusive),
+      where: { OR: [
+        financialReservationPeriodWhere(propertyIds, period.from, period.toExclusive),
+        { propertyId: { in: parkingIds }, moneyMovements: { some: { occurredAt: parkingPeriod } } },
+      ] },
       include: { property: { select: { id: true, name: true, financialOperator: true, bookingCommissionPayer: true } }, bookingOriginalProperty: { select: { id: true, name: true, financialOperator: true, bookingCommissionPayer: true } }, moneyMovements: true, bookingCommission: true },
       orderBy: [{ checkIn: "asc" }, { propertyId: "asc" }],
     }),
     prisma.moneyMovement.findMany({
-      where: financialMovementPeriodWhere(propertyIds, period.from, period.toExclusive),
+      where: { OR: [
+        financialMovementPeriodWhere(accommodationIds, period.from, period.toExclusive),
+        { propertyId: { in: parkingIds }, occurredAt: parkingPeriod },
+      ] },
       include: { allocations: true, property: { select: { id: true, name: true, financialOperator: true, financialModel: true, managementFeeBps: true, managementFixedFeeMinor: true, managementFixedFeeCurrency: true, managementBeneficiary: true, bookingCommissionPayer: true } }, reservation: { select: { id: true, name: true, platform: true, checkOut: true, totalPrice: true, priceCurrency: true, guaranteeAmount: true, settledManuallyAt: true, moneyMovements: { select: { id: true, type: true, amountMinor: true, currency: true, occurredAt: true } }, bookingOriginalProperty: { select: { id: true, name: true, financialOperator: true, financialModel: true, managementFeeBps: true, managementFixedFeeMinor: true, managementFixedFeeCurrency: true, managementBeneficiary: true, bookingCommissionPayer: true } } } } },
       orderBy: { occurredAt: "asc" },
     }),
@@ -195,9 +206,13 @@ export async function GET(request: NextRequest) {
 
   // A financial row belongs to the period in which its independent segment
   // checks out. Overlapping segments remain available for occupancy only.
+  const parkingMovementIds = new Set(movements.filter((movement) => parkingIdSet.has(movement.propertyId)).map(({ id }) => id));
+  const parkingWithMovement = new Set(movements.filter((movement) => parkingIdSet.has(movement.propertyId)).map(({ reservationId }) => reservationId));
   const reportReservations = reservations.filter((reservation) =>
-    reservation.checkOut.getTime() >= period.from.getTime() &&
-    reservation.checkOut.getTime() < period.toExclusive.getTime(),
+    parkingWithMovement.has(reservation.id) || (
+      reservation.status === "confirmed" &&
+      reservation.checkOut >= period.from && reservation.checkOut < period.toExclusive
+    ),
   );
   const channelTotals: Record<string, { reservations: number; BOB: number; USD: number }> = {};
   for (const reservation of reportReservations) {
@@ -215,7 +230,7 @@ export async function GET(request: NextRequest) {
     if (seenReservations.has(reservation.id)) continue;
     seenReservations.add(reservation.id);
     const status = segmentReconciliationStatus(reservation);
-    const requiresClosure = reservation.platform === "booking" || reservation.platform === "direct";
+    const requiresClosure = !parkingIdSet.has(movement.propertyId) && (reservation.platform === "booking" || reservation.platform === "direct");
     const concluded = reservation.checkOut.getTime() < period.toExclusive.getTime();
     if (!requiresClosure || (concluded && status.isSettled)) eligibleReservationIds.add(reservation.id);
     else observations.push({ reservationId: reservation.id, reservationName: reservation.name, reason: concluded ? "outstanding" : "active" });
@@ -355,9 +370,12 @@ export async function GET(request: NextRequest) {
   const detailedReservations = reportReservations.map((reservation) => {
     const received = blankCurrency();
     const effective = reconciliableMovementAmounts(reservation);
-    for (const movement of reservation.moneyMovements) received[asCurrency(movement.currency)] += effective.get(movement.id) || 0;
+    const isParking = parkingIdSet.has(reservation.propertyId);
+    for (const movement of reservation.moneyMovements) {
+      if (!isParking || parkingMovementIds.has(movement.id)) received[asCurrency(movement.currency)] += effective.get(movement.id) || 0;
+    }
     const paymentStatus = segmentReconciliationStatus(reservation);
-    const requiresClosure = reservation.platform === "booking" || reservation.platform === "direct";
+    const requiresClosure = !isParking && (reservation.platform === "booking" || reservation.platform === "direct");
     const concludedInRange = reservation.checkOut.getTime() < period.toExclusive.getTime();
     const reconciliationStatus = !requiresClosure || (concludedInRange && paymentStatus.isSettled)
       ? "included"
@@ -392,12 +410,12 @@ export async function GET(request: NextRequest) {
       const end = new Date(`${endKey > dateKey(period.toExclusive) ? dateKey(period.toExclusive) : endKey}T00:00:00.000Z`);
       while (cursor < end) { occupied.add(dateKey(cursor)); cursor = new Date(cursor.getTime() + 86_400_000); }
     };
-    for (const reservation of reservations.filter((item) => item.propertyId === property.id)) addRange(dateKey(reservation.checkIn), dateKey(reservation.checkOut));
+    for (const reservation of reservations.filter((item) => item.propertyId === property.id && item.status === "confirmed")) addRange(dateKey(reservation.checkIn), dateKey(reservation.checkOut));
     for (const event of calendarEvents.filter((item) => item.propertyId === property.id)) {
       const isBlock = event.platform.toLowerCase() === "airbnb" && /not available|blocked/i.test(event.summary);
       if (!isBlock) addRange(event.startDate, event.endDate);
     }
-    const propertyReservations = reservations.filter((item) => item.propertyId === property.id);
+    const propertyReservations = reservations.filter((item) => item.propertyId === property.id && item.status === "confirmed");
     const avg = (currency: Currency) => {
       const matching = propertyReservations.filter((item) => asCurrency(item.priceCurrency) === currency && (item.totalPrice || 0) > 0);
       const bookedNights = matching.reduce((sum, item) => sum + nights(item.checkIn, item.checkOut), 0);
@@ -408,12 +426,25 @@ export async function GET(request: NextRequest) {
 
   const monthlyMap = new Map<string, { month: string; BOB: number; USD: number }>();
   for (const movement of eligibleMovements) {
-    const month = movement.occurredAt.toISOString().slice(0, 7);
+    const date = parkingIdSet.has(movement.propertyId) ? new Date(movement.occurredAt.getTime() - 4 * 3_600_000) : movement.occurredAt;
+    const month = date.toISOString().slice(0, 7);
     const row = monthlyMap.get(month) || { month, BOB: 0, USD: 0 };
     row[asCurrency(movement.currency)] += (effectiveAmounts.get(movement.id) || 0) / 100;
     monthlyMap.set(month, row);
   }
 
+  const parkingSettlements = properties.filter(({ id }) => parkingIdSet.has(id)).map((property) => {
+    const gross = blankCurrency();
+    const collected = { deysi: blankCurrency(), milton: blankCurrency() };
+    for (const movement of eligibleMovements.filter(({ propertyId }) => propertyId === property.id)) {
+      const currency = asCurrency(movement.currency);
+      const amount = effectiveAmounts.get(movement.id) || 0;
+      gross[currency] += amount;
+      const receiver = movement.receivedBy as Person;
+      if (people.includes(receiver)) collected[receiver][currency] += amount;
+    }
+    return { propertyId: property.id, property: property.name, beneficiary: property.financialOperator as Person, monthlyRentMinor: property.monthlyRentMinor, gross, collected };
+  });
   const operatedProperties = {
     deysi: properties.filter((property) => property.financialModel !== "owner_fee" && property.financialOperator === "deysi").map((property) => property.name),
     milton: properties.filter((property) => property.financialModel !== "owner_fee" && property.financialOperator !== "deysi").map((property) => property.name),
@@ -446,11 +477,11 @@ export async function GET(request: NextRequest) {
     reason: range.reason,
   }));
   const occupiedRanges = [
-    ...reservations,
+    ...reservations.filter((reservation) => reservation.status === "confirmed"),
     ...blockedPeriods.map((period) => ({ propertyId: period.propertyId, checkIn: new Date(`${period.checkIn}T00:00:00.000Z`), checkOut: new Date(`${period.checkOut}T00:00:00.000Z`) })),
   ];
   const freePeriods = calculateFreePeriods(properties, occupiedRanges, period.from, period.toExclusive);
-  const data = { period: { from: period.fromKey, to: period.toKey }, policy: { operatedProperties, ownerFeeProperties, miltonShareBps: 8000, deysiAdministrationShareBps: 2000, deysiOwnShareBps: 10000, bookingCommissionBps: 1500 }, channelTotals, received, held, entitled, commissions, bookingCommissions, commissionReimbursements, commissionTransfers, ownerPayable, ownerSettlements, transfers, observations, reservations: detailedReservations, blockedPeriods, freePeriods, performance, monthlyIncome: [...monthlyMap.values()] };
+  const data = { period: { from: period.fromKey, to: period.toKey }, policy: { operatedProperties, ownerFeeProperties, miltonShareBps: 8000, deysiAdministrationShareBps: 2000, deysiOwnShareBps: 10000, bookingCommissionBps: 1500 }, channelTotals, received, held, entitled, commissions, bookingCommissions, commissionReimbursements, commissionTransfers, ownerPayable, ownerSettlements, parkingSettlements, transfers, observations, reservations: detailedReservations, blockedPeriods, freePeriods, performance, monthlyIncome: [...monthlyMap.values()] };
   const format = request.nextUrl.searchParams.get("format");
   if (!format) return NextResponse.json(data);
 
@@ -574,6 +605,7 @@ type FinancialWorkbookData = {
   held: Record<Person, Record<Currency, number>>;
   entitled: Record<Person, Record<Currency, number>>;
   commissions: Record<Person | "owner", Record<Currency, number>>;
+  parkingSettlements?: Array<{ propertyId: number; property: string; beneficiary: Person; monthlyRentMinor: number; gross: Record<Currency, number>; collected: Record<Person, Record<Currency, number>> }>;
   ownerSettlements: Array<{
     property: string;
     administrator?: string;
@@ -886,6 +918,23 @@ export function buildFinancialWorkbook(data: FinancialWorkbookData, movements: F
     stripeRows(management, ownerStart, managementRow, 9);
     formatRange(management, ownerStart, managementRow, [2, 4, 6], '"Bs" #,##0.00');
     formatRange(management, ownerStart, managementRow, [3, 5, 7], '"USD" #,##0.00');
+  }
+  if (data.parkingSettlements?.length) {
+    managementRow += 2;
+    setSection(management, managementRow, "CONCILIACIÓN DE PARQUEOS POR FECHA DE COBRO", 10);
+    setHeader(management, ++managementRow, ["Parqueo", "Beneficiario", "Deysi Bs", "Milton Bs", "Total Bs", "Deysi USD", "Milton USD", "Total USD", "Alquiler mensual Bs"]);
+    const parkingStart = managementRow + 1;
+    for (const row of data.parkingSettlements) {
+      management.getRow(++managementRow).values = [
+        row.property, row.beneficiary === "deysi" ? "Deysi" : "Milton",
+        row.collected.deysi.BOB / 100, row.collected.milton.BOB / 100, row.gross.BOB / 100,
+        row.collected.deysi.USD / 100, row.collected.milton.USD / 100, row.gross.USD / 100,
+        row.monthlyRentMinor / 100,
+      ];
+    }
+    stripeRows(management, parkingStart, managementRow, 9);
+    formatRange(management, parkingStart, managementRow, [3, 4, 5, 9], '"Bs" #,##0.00');
+    formatRange(management, parkingStart, managementRow, [6, 7, 8], '"USD" #,##0.00');
   }
   management.pageSetup = { orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0, margins: { left: 0.25, right: 0.25, top: 0.4, bottom: 0.4, header: 0.15, footer: 0.15 } };
   management.views = [{ state: "frozen", ySplit: 3, showGridLines: false }];

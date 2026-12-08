@@ -119,7 +119,7 @@ model Property {
   cleaningEnabled            Boolean                    @default(true) // master toggle for buffer / sameDayCleaning / potentialCleaning / unbookable computation; conflict detection still runs
   isPaused                   Boolean                    @default(false) // retained in inventory but excluded from daily operational views
   financialOperator          String                     @default("milton") // "milton" | "deysi"
-  financialModel             String                     @default("operator_split") // operator_split | owner_fee
+  financialModel             String                     @default("operator_split") // operator_split | owner_fee | parking
   managementFeeBps           Int                        @default(0) // percentage retained by management; 1000 = 10%
   managementFixedFeeMinor    Int                        @default(0) // cleaning at the final checkout
   managementLaundryFeeMinor  Int                        @default(0) // separate laundry charge in BOB
@@ -374,6 +374,8 @@ model CalendarEvent {
   bookingReviewedAt   DateTime?
   createdAt           DateTime      @default(now())
 
+  parkingReservations Reservation[] @relation("ParkingForCalendarEvent")
+
   @@unique([calendarLinkId, uid])
   @@index([propertyId, platform])
   @@index([platform, startDate])
@@ -472,6 +474,11 @@ model Reservation {
   cancellationReason        String?
   cancelledAt               DateTime?
   settledManuallyAt         DateTime? // explicit per-segment settlement for mixed-currency payments
+  parkingForCalendarEventId Int?
+  parkingForCalendarEvent   CalendarEvent?        @relation("ParkingForCalendarEvent", fields: [parkingForCalendarEventId], references: [id], onDelete: SetNull)
+  parkingForReservationId   Int?
+  parkingForReservation     Reservation?          @relation("ParkingForReservation", fields: [parkingForReservationId], references: [id], onDelete: SetNull)
+  parkingReservations       Reservation[]         @relation("ParkingForReservation")
   extensionOfId             Int?
   extensionOf               Reservation?          @relation("ReservationExtensions", fields: [extensionOfId], references: [id], onDelete: Cascade)
   extensions                Reservation[]         @relation("ReservationExtensions")
@@ -490,6 +497,8 @@ model Reservation {
   updatedAt                 DateTime              @updatedAt
 
   @@index([propertyId, linkedEventPlatform, linkedEventUid])
+  @@index([parkingForCalendarEventId])
+  @@index([parkingForReservationId])
   @@index([extensionOfId])
   @@index([status])
   @@index([bookingOriginalPropertyId])

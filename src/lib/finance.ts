@@ -76,7 +76,17 @@ export function bookingCommissionLiability(policy: PropertyFinancialPolicy): "de
 
 /** Internal entitlement for a single movement. Fixed per-reservation fees
  * are applied by reconciliation after movements have been grouped. */
+// The report's UTC date keys represent calendar days in Bolivia (UTC−4).
+export function parkingCashPeriod(from: Date, toExclusive: Date) {
+  const boliviaOffset = 4 * 60 * 60 * 1000;
+  return { gte: new Date(from.getTime() + boliviaOffset), lt: new Date(toExclusive.getTime() + boliviaOffset) };
+}
+
 export function financialAllocations(amountMinor: number, policy: PropertyFinancialPolicy) {
+  if (policy.financialModel === "parking") {
+    const person: FinancialPerson = policy.financialOperator === "deysi" ? "deysi" : "milton";
+    return [{ person, amountMinor, percentageBps: 10_000 }];
+  }
   if (policy.financialModel === "owner_fee") {
     const beneficiary: FinancialPerson = policy.managementBeneficiary === "milton" ? "milton" : "deysi";
     const percentageBps = Math.max(0, Math.min(10000, policy.managementFeeBps || 0));

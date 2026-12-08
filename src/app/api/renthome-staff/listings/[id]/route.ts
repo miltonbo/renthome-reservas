@@ -17,7 +17,7 @@ async function manageableId({ params }: Context) {
   const propertyId = Number((await params).id);
   if (!owner || !session || !Number.isSafeInteger(propertyId) || propertyId < 1 ||
     !(await canManageProperty(propertyId, session.userId, session.role))) return null;
-  const property = await prisma.property.findFirst({ where: { id: propertyId, userId: owner }, select: { id: true } });
+  const property = await prisma.property.findFirst({ where: { id: propertyId, userId: owner, financialModel: { not: "parking" } }, select: { id: true } });
   return property?.id ?? null;
 }
 

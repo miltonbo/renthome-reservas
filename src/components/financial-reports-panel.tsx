@@ -5,6 +5,7 @@ import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
 import { useOfficialExchangeRate } from "@/lib/use-official-exchange-rate";
 import { OwnerRateReview } from "@/components/owner-rate-review";
 
+type Person = "deysi" | "milton";
 type CurrencyTotals = { BOB: number; USD: number };
 type ReportData = {
   period: { from: string; to: string };
@@ -17,6 +18,7 @@ type ReportData = {
   bookingCommissions: Array<{ reservationId: number; reservationName: string; checkIn: string; checkOut: string; originalProperty: string; physicalProperty: string; reassigned: boolean; physicalOperator: "deysi" | "milton" | "owner"; commissionResponsible: "deysi" | "milton" | "owner"; reservationCurrency: "BOB" | "USD"; reservationAmountMinor: number; commissionCurrency: "BOB" | "USD"; commissionAmountMinor: number; receivedBOB: number; receivedUSD: number }>;
   commissionTransfers: Array<{ from: "deysi" | "milton" | "owner"; to: "deysi" | "milton" | "owner"; currency: "BOB" | "USD"; amountMinor: number }>;
   ownerPayable: CurrencyTotals;
+  parkingSettlements: Array<{ propertyId: number; property: string; beneficiary: Person; monthlyRentMinor: number; gross: CurrencyTotals; collected: Record<Person, CurrencyTotals> }>;
   ownerSettlements: Array<{ propertyId: number; property: string; gross: CurrencyTotals; management: CurrencyTotals; payable: CurrencyTotals; checkoutServices: number }>;
   transfers: Array<{ from: "deysi" | "milton" | "owner"; to: "deysi" | "milton" | "owner"; currency: "BOB" | "USD"; amountMinor: number }>;
   reservations: Array<{ id: number; property: string; guest: string; channel: string; checkIn: string; checkOut: string; nights: number; lodgingAmount: number; lodgingCurrency: string; receivedBOB: number; receivedUSD: number; reconciliationStatus: "included" | "outstanding" }>;
@@ -135,7 +137,7 @@ export function FinancialReportsPanel({ propertyId, properties, onMonthChange }:
     </div>
 
     <div className="mt-4 flex flex-wrap items-end gap-3 rounded-xl border border-[var(--line)] bg-[var(--bg)] p-3">
-      <label className="min-w-[210px] text-[10px] uppercase text-[var(--ink-4)]">Departamento del informe<select aria-label="Departamento del informe" value={reportPropertyId} onChange={(event) => setReportPropertyId(event.target.value)} className="mt-1 block h-9 w-full rounded-lg border border-[var(--line-2)] bg-[var(--bg-2)] px-3 text-xs text-[var(--ink)]"><option value="">Todos los departamentos</option>{properties.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+      <label className="min-w-[210px] text-[10px] uppercase text-[var(--ink-4)]">Unidad del informe<select aria-label="Unidad del informe" value={reportPropertyId} onChange={(event) => setReportPropertyId(event.target.value)} className="mt-1 block h-9 w-full rounded-lg border border-[var(--line-2)] bg-[var(--bg-2)] px-3 text-xs text-[var(--ink)]"><option value="">Todas las unidades</option>{properties.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
       <div className="flex rounded-lg bg-[var(--bg-3)] p-1 text-xs"><button type="button" onClick={() => setPeriodMode("month")} className={`rounded-md px-3 py-1.5 ${periodMode === "month" ? "bg-[var(--brand-orange)] text-white" : "text-[var(--ink-3)]"}`}>Por mes</button><button type="button" onClick={() => setPeriodMode("range")} className={`rounded-md px-3 py-1.5 ${periodMode === "range" ? "bg-[var(--brand-orange)] text-white" : "text-[var(--ink-3)]"}`}>Rango personalizado</button></div>
       {periodMode === "month" ? <div className="flex items-center gap-1"><button type="button" onClick={() => moveMonth(-1)} className="h-9 w-9 rounded-lg border border-[var(--line-2)]">←</button><input aria-label="Mes del informe" type="month" value={month} onChange={(event) => setMonth(event.target.value)} className="h-9 rounded-lg border border-[var(--line-2)] bg-[var(--bg-2)] px-3 text-xs"/><button type="button" onClick={() => moveMonth(1)} className="h-9 w-9 rounded-lg border border-[var(--line-2)]">→</button></div> : <><label className="text-[10px] uppercase text-[var(--ink-4)]">Desde<input aria-label="Fecha inicial del informe" type="date" value={from} onChange={(event) => setFrom(event.target.value)} className="mt-1 block h-9 rounded-lg border border-[var(--line-2)] bg-[var(--bg-2)] px-3 text-xs text-[var(--ink)]" /></label><label className="text-[10px] uppercase text-[var(--ink-4)]">Hasta<input aria-label="Fecha final del informe" type="date" value={to} onChange={(event) => setTo(event.target.value)} className="mt-1 block h-9 rounded-lg border border-[var(--line-2)] bg-[var(--bg-2)] px-3 text-xs text-[var(--ink)]" /></label></>}
     </div>
@@ -149,7 +151,26 @@ export function FinancialReportsPanel({ propertyId, properties, onMonthChange }:
         <ReceivedByPie title="Montos recibidos en Bs" totals={data.received} currency="BOB" />
         <ReceivedByPie title="Montos recibidos en USD" totals={data.received} currency="USD" />
       </div>}
-      {kind === "management" && <ManagementReport data={data} channels={channelRows} />}
+      {kind === "management" && <>
+        <ManagementReport data={data} channels={channelRows} />
+        {data.parkingSettlements?.length > 0 && <section className="mt-4 rounded-xl border border-[var(--line)] bg-[var(--bg)]">
+          <h3 className="px-3 pt-3 text-sm font-semibold">Conciliación de parqueos</h3>
+          <p className="px-3 pt-1 text-xs text-[var(--ink-3)]">Cada cobro se incluye según la fecha en que se recibió, incluidos los pagos parciales.</p>
+          <div className="overflow-x-auto">
+            <table className="mt-2 w-full whitespace-nowrap text-xs">
+              <thead className="bg-[var(--bg-3)] text-left text-[var(--ink-3)]"><tr>
+                {["Parqueo", "Le corresponde el 100% y paga el alquiler", "Cobrado por Deysi", "Cobrado por Milton", "Total cobrado", "Alquiler mensual"].map((label) => <th key={label} scope="col" className="px-3 py-2">{label}</th>)}
+              </tr></thead>
+              <tbody>{data.parkingSettlements.map((row) => <tr key={row.propertyId} className="border-t border-[var(--line)]">
+                <th scope="row" className="px-3 py-2 text-left">{row.property}</th>
+                <td className="px-3 py-2">{row.beneficiary === "deysi" ? "Deysi" : "Milton"}</td>
+                {[row.collected.deysi, row.collected.milton, row.gross].map((totals, index) => <td key={index} className="px-3 py-2">{money(totals.BOB, "BOB")}{totals.USD !== 0 && ` · ${money(totals.USD, "USD")}`}</td>)}
+                <td className="px-3 py-2">{money(row.monthlyRentMinor, "BOB")}</td>
+              </tr>)}</tbody>
+            </table>
+          </div>
+        </section>}
+      </>}
       {kind === "detail" && <DetailedReport data={data} />}
       {kind === "performance" && <PerformanceReport data={data} />}
       {kind === "booking" && <BookingCommissionReport data={data} />}

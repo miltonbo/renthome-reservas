@@ -5,6 +5,8 @@ import { logAudit } from "@/lib/audit";
 import { canManageProperty } from "@/lib/ownership";
 import { normalizePhone } from "@/lib/sanitize";
 import { parseReservationDate } from "@/lib/reservation-dates";
+import { loadParkingAccommodation } from "@/lib/parking-reservation";
+import { sameRentHomeBuilding } from "@/lib/renthome-buildings";
 import { loadEffectiveLinkedStayRange } from "@/lib/linked-stay";
 import { isAvailabilityBlockSummary } from "@/lib/calendar-event-kind";
 import { amountToMinor, financialAllocations, isCurrency, usdReservationSettlementCheck } from "@/lib/finance";
@@ -20,6 +22,10 @@ async function loadManageableReservation(
     select: {
       id: true,
       propertyId: true,
+      property: { select: { name: true, financialModel: true, userId: true } },
+      parkingReservations: { select: { property: { select: { name: true, userId: true } } } },
+      parkingForReservationId: true,
+      parkingForCalendarEventId: true,
       platform: true,
       priceCurrency: true,
       totalPrice: true,
@@ -70,6 +76,7 @@ export async function PATCH(
       return NextResponse.json({ error: "La tarifa confirmada en la web de RentHome queda fija." }, { status: 409 });
     }
     const data: Record<string, unknown> = {};
+    let targetProperty = owned.property;
     if (body.propertyId !== undefined) {
       if (
         !Number.isInteger(body.propertyId) ||
@@ -78,7 +85,46 @@ export async function PATCH(
       ) {
         return NextResponse.json({ error: "Invalid property" }, { status: 400 });
       }
+      if (body.propertyId !== owned.propertyId) {
+        const target = await prisma.property.findUnique({ where: { id: body.propertyId }, select: { name: true, financialModel: true, userId: true } });
+        if (!target || (target.financialModel === "parking") !== (owned.property?.financialModel === "parking") ||
+          (target.financialModel === "parking" && target.userId !== owned.property?.userId)) {
+          return NextResponse.json({ error: "El tipo de unidad de la reserva no se puede cambiar." }, { status: 400 });
+        }
+        if (owned.parkingReservations?.some(({ property }) =>
+          property.userId !== target.userId || !sameRentHomeBuilding(property.name, target.name)
+        )) {
+          return NextResponse.json({ error: "Desvincula el parqueo antes de mover la reserva a otro edificio." }, { status: 400 });
+        }
+        targetProperty = target;
+      }
       data.propertyId = body.propertyId;
+    }
+    const isParking = owned.property?.financialModel === "parking";
+    if (isParking && ((body.platform !== undefined && body.platform !== "direct") || body.hasParking || body.guaranteeAmount)) {
+      return NextResponse.json({ error: "El parqueo se registra como reserva directa e independiente." }, { status: 400 });
+    }
+    const linkedStayId = body.parkingForReservationId === undefined ? owned.parkingForReservationId : body.parkingForReservationId;
+    const linkedEventId = body.parkingForCalendarEventId === undefined ? owned.parkingForCalendarEventId : body.parkingForCalendarEventId;
+    if (linkedStayId != null && linkedEventId != null) {
+      return NextResponse.json({ error: "Selecciona una sola reserva de alojamiento." }, { status: 400 });
+    }
+    const hasParkingLink = linkedStayId != null || linkedEventId != null;
+    const linkChanged = linkedStayId !== owned.parkingForReservationId || linkedEventId !== owned.parkingForCalendarEventId;
+    if (hasParkingLink && (linkChanged || targetProperty !== owned.property)) {
+      const stay = isParking && await loadParkingAccommodation({ reservationId: linkedStayId, calendarEventId: linkedEventId }, targetProperty, session);
+      if (!stay) {
+        return NextResponse.json({ error: "Selecciona una reserva de alojamiento del mismo edificio." }, { status: 400 });
+      }
+      data.name = stay.name;
+      if (linkChanged) {
+        if (body.checkIn === undefined) data.checkIn = stay.checkIn;
+        if (body.checkOut === undefined) data.checkOut = stay.checkOut;
+      }
+    }
+    if (linkChanged) {
+      data.parkingForReservationId = linkedStayId;
+      data.parkingForCalendarEventId = linkedEventId;
     }
     if (body.bookingOriginalPropertyId !== undefined) {
       if (body.bookingOriginalPropertyId !== null && (!Number.isInteger(body.bookingOriginalPropertyId) || body.bookingOriginalPropertyId <= 0 || !(await canManageProperty(body.bookingOriginalPropertyId, session.userId, session.role)))) {
@@ -87,7 +133,7 @@ export async function PATCH(
       data.bookingOriginalPropertyId = body.bookingOriginalPropertyId;
     }
 
-    if (body.name !== undefined) data.name = body.name;
+    if (body.name !== undefined && !hasParkingLink) data.name = body.name;
     if (body.checkIn !== undefined) {
       const checkIn = parseReservationDate(body.checkIn);
       if (!checkIn) {
@@ -531,6 +577,9 @@ export async function PATCH(
     await logAudit(session.userId, "update", "reservation", numId, data);
     return NextResponse.json(reservation);
   } catch (err) {
+    if (String(err).includes("parking_reservation_overlap")) {
+      return NextResponse.json({ error: "El parqueo ya está reservado para parte de esas fechas." }, { status: 409 });
+    }
     console.error("Route error:", err);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }

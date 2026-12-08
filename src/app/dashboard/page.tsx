@@ -177,6 +177,8 @@ function AppContent({
     linkedEventPlatform?: string;
     linkedEventRole?: "claim" | "extension";
     extensionOfId?: number | null;
+    parkingForCalendarEventId?: number | null;
+    parkingForReservationId?: number | null;
     note?: string | null;
     bookingOriginalPropertyId?: number | null;
   }) => {
@@ -354,6 +356,7 @@ function AppContent({
   const selectedProperty = properties.find(p => p.id === selectedPropertyId);
   const selectedReservation = selectedProperty?.reservations.find(r => r.id === selectedReservationId);
   const operationalProperties = properties.filter((property) => !property.isPaused);
+  const cleaningProperties = operationalProperties.filter(({ financialModel }) => financialModel !== "parking");
 
   const renderContent = () => {
     // Global views (no property selected)
@@ -421,8 +424,8 @@ function AppContent({
     // check only handles the global case so the Cleaning tab never
     // bounces the user into a forced-property selection.
     if (activeView === "cleaning" && !selectedProperty) {
-      if (isSuperAdmin) return <RentHomeTurnoverBoard administrator fallback={<GlobalCleaningView properties={operationalProperties} />} />;
-      return <GlobalCleaningView properties={operationalProperties} />;
+      if (isSuperAdmin) return <RentHomeTurnoverBoard administrator fallback={<GlobalCleaningView properties={cleaningProperties} />} />;
+      return <GlobalCleaningView properties={cleaningProperties} />;
     }
 
     // Property views
@@ -450,7 +453,7 @@ function AppContent({
         case "sync":
           return (
             <div className="space-y-4">
-              {(isSuperAdmin || selectedProperty.financialModel === "owner_fee") && <PropertyAdministrationPanel
+              {selectedProperty.financialModel !== "parking" && (isSuperAdmin || selectedProperty.financialModel === "owner_fee") && <PropertyAdministrationPanel
                 key={selectedProperty.id}
                 property={selectedProperty}
                 editable={isSuperAdmin || selectedProperty.userId === user.userId}

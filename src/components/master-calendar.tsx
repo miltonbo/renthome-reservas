@@ -4,6 +4,7 @@ import { stayChannelColors } from "@/lib/channel-colors";
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { Car } from "lucide-react";
 import { calculateCalendarStayQuote, type StayQuoteConfig } from "@/lib/pricing-stay-quote";
 
 export interface MasterCalendarStay {
@@ -26,6 +27,7 @@ interface MasterCalendarProperty {
   name: string;
   stays: MasterCalendarStay[];
   isPaused?: boolean;
+  isParking?: boolean;
   syncError?: boolean;
 }
 
@@ -72,6 +74,7 @@ const CHECKIN_OFFSET_PX = DAY_WIDTH * 0.38;
 // their arrival fell just beyond the viewport (for example, 16 September
 // while viewing from 19 August).
 const VISIBLE_DAYS = 42;
+const PARKING_BAR_COLOR = "rgba(0,117,123,1)";
 
 const PLATFORM_COLORS: Record<string, { background: string; foreground: string }> = {
   airbnb: { background: stayChannelColors.airbnb, foreground: "#ffffff" },
@@ -93,10 +96,10 @@ function platformLabel(platform: string): string {
 
 const INVENTORY_ORDER = [
   "Sky Elite 305", "Sky Elite 329", "Sky Elite 331", "Sky Elite 406",
-  "Sky Elite 523", "Sky Elite 527", "Sky Elite 528", "Sky Elite 540",
+  "Sky Elite 523", "Sky Elite 527", "Sky Elite 528", "Sky Elite 540", "Sky Elite Parqueo 31",
   "Sky Eclipse 1309", "Sky Eclipse 1402", "Sky Eclipse 1409", "Sky Eclipse 1602", "Sky Eclipse 1709",
   "Luxe Suites 104", "Luxe Suites 113", "Luxe Suites 117", "Luxe Suites 204",
-  "Luxe Suites 205", "Luxe Suites 316", "Luxe Suites 406",
+  "Luxe Suites 205", "Luxe Suites 316", "Luxe Suites 406", "Luxe Suites Parqueo 3",
   "Sky Moon 706", "Sky Luxia 112", "Stanza 8B", "Uptown Nuu 10D", "Uptown Nuu 12D",
   "Sky Tower 1003", "Sky Tower 1103", "Sky Tower 1106", "Sky Tower 1206",
 ];
@@ -556,13 +559,16 @@ export function MasterCalendar({
                     <button
                       type="button"
                       onClick={() => onOpenProperty(property.id)}
-                      className="min-w-0 text-left"
+                      className="flex min-w-0 items-center gap-1.5 text-left"
                       title={property.name}
                     >
-                      <span className="block truncate text-xs font-semibold text-[var(--ink)] sm:hidden">{mobilePropertyName(property.name)}</span>
+                      {property.isParking && <Car size={14} className="shrink-0" aria-hidden="true" />}
+                      <span className="min-w-0 truncate">
+                      <span className="block truncate text-xs font-semibold text-[var(--ink)] sm:hidden">{property.isParking ? `Parqueo ${mobilePropertyName(property.name)}` : mobilePropertyName(property.name)}</span>
                       <span className="hidden truncate text-xs font-semibold text-[var(--ink)] sm:block">{property.name}</span>
                       {property.isPaused && <span className="block truncate text-[10px] text-[var(--ink-3)]">En pausa</span>}
                       {property.syncError && <span className="mt-0.5 hidden text-[10px] text-amber-400 sm:block">Error de sincronización</span>}
+                      </span>
                     </button>
                     <button
                       type="button"
@@ -585,7 +591,7 @@ export function MasterCalendar({
                         // Therefore the check-out date remains visually free,
                         // even though the bar reaches into its morning.
                         const isUnavailableNight = nightUnavailable(property, day);
-                        const shadowPrice = shadowPriceMap.get(`${property.id}:${localDateKey(day)}`);
+                        const shadowPrice = property.isParking ? null : shadowPriceMap.get(`${property.id}:${localDateKey(day)}`);
                         const isSelectedNight = quoteSelection?.propertyId === property.id && quoteRange != null && day >= quoteRange.start && day <= quoteRange.end;
                         return (
                           <button
@@ -682,7 +688,7 @@ export function MasterCalendar({
                               ? "rounded-l-sm rounded-r-lg border-l-2 border-dashed border-white/75 pl-1.5 pr-2"
                               : isAvailabilityBlock ? "" : "rounded-lg px-2"
                           } ${(stay.hasOutstandingBalance || stay.hasMissingAirbnbDetails) && !isAvailabilityBlock ? "ring-2 ring-inset ring-amber-300/90" : ""}`}
-                          style={{ left, width, backgroundColor: isAvailabilityBlock ? undefined : color.background,
+                          style={{ left, width, backgroundColor: isAvailabilityBlock ? undefined : property.isParking ? PARKING_BAR_COLOR : color.background,
                             color: isAvailabilityBlock ? undefined : color.foreground, userSelect: canEditTimes ? "none" : undefined,
                             WebkitTouchCallout: canEditTimes ? "none" : undefined }}
                           title={`${stay.extensionOfId ? "Extensión de estadía · " : ""}${stay.name} · ${formatRange(stay.start, stay.end)} · ${platformLabel(stay.platform)}${stay.blockReason ? ` · Motivo: ${stay.blockReason}` : ""}${stay.totalPrice != null ? ` · ${stay.currency === "USD" ? `USD ${stay.totalPrice}` : formatBolivianos(stay.totalPrice)}` : ""}`}
@@ -826,6 +832,7 @@ export function MasterCalendar({
         {[
           [stayChannelColors.airbnb, "Airbnb"], ["transparent", "No disponible"], [stayChannelColors.booking, "Booking"],
           [stayChannelColors.direct, "Directa"], [stayChannelColors.vrbo, "Vrbo"],
+          ...(properties.some(({ isParking }) => isParking) ? [[PARKING_BAR_COLOR, "Parqueo"]] : []),
         ].map(([color, label]) => (
           <span key={label} className="inline-flex items-center gap-1.5">
             <span className={`h-2 w-2 rounded-full ${label === "No disponible" ? "border border-dashed border-slate-500/70 bg-slate-500/5" : ""}`} style={{ backgroundColor: color }} />

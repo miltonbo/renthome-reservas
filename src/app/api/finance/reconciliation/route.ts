@@ -3,7 +3,7 @@ import { getSession } from "@/lib/auth";
 import { loadAdministrationCheckouts } from "@/lib/administration";
 import { prisma } from "@/lib/prisma";
 import { listAccessiblePropertyIds } from "@/lib/ownership";
-import { bookingCommission, bookingCommissionLiability, financialAllocations, reconciliableMovementAmounts, segmentReconciliationStatus } from "@/lib/finance";
+import { bookingCommission, bookingCommissionLiability, financialAllocations, parkingCashPeriod, reconciliableMovementAmounts, segmentReconciliationStatus } from "@/lib/finance";
 
 type Person = "deysi" | "milton";
 type Currency = "BOB" | "USD";
@@ -22,7 +22,10 @@ export async function GET(request: NextRequest) {
   end.setUTCMonth(end.getUTCMonth() + 1);
   const propertyIds = await listAccessiblePropertyIds(session.userId, session.role);
   const movements = await prisma.moneyMovement.findMany({
-    where: { propertyId: { in: propertyIds }, occurredAt: { gte: start, lt: end } },
+    where: { propertyId: { in: propertyIds }, OR: [
+      { property: { financialModel: { not: "parking" } }, occurredAt: { gte: start, lt: end } },
+      { property: { financialModel: "parking" }, occurredAt: parkingCashPeriod(start, end) },
+    ] },
     include: {
       allocations: true,
       property: { select: { id: true, name: true, financialOperator: true, financialModel: true, managementFeeBps: true, managementFixedFeeMinor: true, managementFixedFeeCurrency: true, managementBeneficiary: true, bookingCommissionPayer: true } },
@@ -39,7 +42,7 @@ export async function GET(request: NextRequest) {
     if (seenReservations.has(reservation.id)) continue;
     seenReservations.add(reservation.id);
     const status = segmentReconciliationStatus(reservation);
-    const requiresClosure = reservation.platform === "booking" || reservation.platform === "direct";
+    const requiresClosure = movement.property.financialModel !== "parking" && (reservation.platform === "booking" || reservation.platform === "direct");
     const concluded = reservation.checkOut.getTime() < end.getTime();
     const eligible = !requiresClosure || (concluded && status.isSettled);
     if (eligible) eligibleReservationIds.add(reservation.id);

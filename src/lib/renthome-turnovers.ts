@@ -13,7 +13,7 @@ export async function listTurnovers(ownerId: number, date: string, administrator
   const day = new Date(date + "T00:00:00Z");
   const properties = await prisma.property.findMany({
     where: {
-      userId: ownerId, isPaused: false,
+      userId: ownerId, isPaused: false, financialModel: { not: "parking" },
       ...(options.propertyId !== undefined && { id: options.propertyId }),
       ...(administratorId !== undefined && {
         OR: [{ userId: administratorId }, { managers: { some: { managerId: administratorId } } }],

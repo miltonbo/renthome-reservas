@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   canManageProperty: vi.fn(),
   listAccessiblePropertyIds: vi.fn(),
   logAudit: vi.fn(),
+  propertyFindUniqueOrThrow: vi.fn(),
   reservationFindFirst: vi.fn(),
   reservationFindMany: vi.fn(),
   reservationCreate: vi.fn(),
@@ -33,6 +34,7 @@ vi.mock("@/lib/audit", () => ({
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    property: { findUniqueOrThrow: mocks.propertyFindUniqueOrThrow },
     reservation: {
       findFirst: mocks.reservationFindFirst,
       findMany: mocks.reservationFindMany,
@@ -71,6 +73,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   mocks.getSession.mockResolvedValue({ userId: 3, role: "user" });
   mocks.canManageProperty.mockResolvedValue(true);
+  mocks.propertyFindUniqueOrThrow.mockResolvedValue({ userId: 3, financialModel: "operator_split" });
   mocks.reservationFindFirst.mockResolvedValue(null);
   mocks.reservationFindMany.mockResolvedValue([]);
   mocks.calendarEventFindFirst.mockResolvedValue(null);
@@ -81,6 +84,67 @@ beforeEach(() => {
   mocks.dateOverrideDeleteMany.mockResolvedValue({ count: 0 });
   mocks.logAudit.mockResolvedValue(undefined);
   mocks.recalculatePricingAfterReservation.mockResolvedValue({ ok: true, properties: 23, recommendations: 92 });
+});
+
+it("uses the linked guest and defaults the parking dates to their stay in the same building", async () => {
+  mocks.propertyFindUniqueOrThrow.mockResolvedValue({ name: "Sky Elite Parqueo 31", userId: 3, financialModel: "parking" });
+  const checkIn = new Date("2026-08-20T00:00:00Z");
+  const checkOut = new Date("2026-08-22T00:00:00Z");
+  mocks.reservationFindFirst.mockResolvedValueOnce({ property: { id: 22, name: "Sky 331" }, name: "Andrea", platform: "airbnb", checkIn, checkOut });
+
+  const response = await POST(postRequest({
+    name: "Otro nombre", checkIn: undefined, checkOut: undefined,
+    platform: "direct", totalPrice: 120, parkingForReservationId: 5,
+  }));
+
+  expect(response.status).toBe(200);
+  expect(mocks.reservationCreate).toHaveBeenCalledWith({
+    data: expect.objectContaining({ propertyId, parkingForReservationId: 5, name: "Andrea", checkIn, checkOut, platform: "direct", totalPrice: 120 }),
+  });
+  expect(mocks.recalculatePricingAfterReservation).not.toHaveBeenCalled();
+});
+
+it("rejects parking linked to an accommodation in a different building", async () => {
+  mocks.propertyFindUniqueOrThrow.mockResolvedValue({ name: "Sky Elite Parqueo 31", userId: 3, financialModel: "parking" });
+  mocks.reservationFindFirst.mockResolvedValueOnce({ property: { id: 22, name: "Luxe Suites 113" } });
+
+  const response = await POST(postRequest({ platform: "direct", parkingForReservationId: 5 }));
+
+  expect(response.status).toBe(400);
+  expect(mocks.reservationCreate).not.toHaveBeenCalled();
+});
+
+it("links an unnamed Airbnb calendar reservation and uses its dates", async () => {
+  mocks.propertyFindUniqueOrThrow.mockResolvedValue({ name: "Sky Elite Parqueo 31", userId: 3, financialModel: "parking" });
+  mocks.calendarEventFindFirst.mockResolvedValueOnce({
+    summary: "Reserved", platform: "airbnb", startDate: "2026-08-20", endDate: "2026-08-22",
+    property: { id: 22, name: "Sky Elite 331" },
+  });
+
+  const response = await POST(postRequest({
+    name: undefined, checkIn: undefined, checkOut: undefined,
+    platform: "direct", parkingForCalendarEventId: 5,
+  }));
+
+  expect(response.status).toBe(200);
+  expect(mocks.reservationCreate).toHaveBeenCalledWith({
+    data: expect.objectContaining({
+      name: "Airbnb", parkingForCalendarEventId: 5, checkIn: new Date("2026-08-20"), checkOut: new Date("2026-08-22"),
+    }),
+  });
+});
+
+it("rejects linking a host's Airbnb availability block", async () => {
+  mocks.propertyFindUniqueOrThrow.mockResolvedValue({ name: "Sky Elite Parqueo 31", userId: 3, financialModel: "parking" });
+  mocks.calendarEventFindFirst.mockResolvedValueOnce({
+    summary: "Airbnb (Not available)", platform: "airbnb", startDate: "2026-08-20", endDate: "2026-08-22",
+    property: { id: 22, name: "Sky Elite 331" },
+  });
+
+  const response = await POST(postRequest({ platform: "direct", parkingForCalendarEventId: 5 }));
+
+  expect(response.status).toBe(400);
+  expect(mocks.reservationCreate).not.toHaveBeenCalled();
 });
 
 describe("POST /api/reservations — linked calendar source", () => {

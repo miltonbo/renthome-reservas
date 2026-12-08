@@ -404,9 +404,29 @@ CREATE TABLE IF NOT EXISTS "SyncLog" (
     `ALTER TABLE "Reservation" ADD COLUMN "status" TEXT NOT NULL DEFAULT 'confirmed'`,
     `ALTER TABLE "Reservation" ADD COLUMN "cancellationReason" TEXT`,
     `ALTER TABLE "Reservation" ADD COLUMN "cancelledAt" DATETIME`,
+    `ALTER TABLE "Reservation" ADD COLUMN "parkingForCalendarEventId" INTEGER REFERENCES "CalendarEvent"("id") ON DELETE SET NULL`,
+    `CREATE INDEX IF NOT EXISTS "Reservation_parkingForCalendarEventId_idx" ON "Reservation"("parkingForCalendarEventId")`,
+    `ALTER TABLE "Reservation" ADD COLUMN "parkingForReservationId" INTEGER REFERENCES "Reservation"("id") ON DELETE SET NULL`,
+    `CREATE INDEX IF NOT EXISTS "Reservation_parkingForReservationId_idx" ON "Reservation"("parkingForReservationId")`,
     `ALTER TABLE "Reservation" ADD COLUMN "extensionOfId" INTEGER`,
     `CREATE INDEX IF NOT EXISTS "Reservation_extensionOfId_idx" ON "Reservation"("extensionOfId")`,
     `CREATE INDEX IF NOT EXISTS "Reservation_status_idx" ON "Reservation"("status")`,
+    ...[
+      ["insert", "INSERT"],
+      ["update", 'UPDATE OF "propertyId", "checkIn", "checkOut", "status"'],
+    ].map(([name, operation]) => `
+      CREATE TRIGGER IF NOT EXISTS "Reservation_parking_no_overlap_${name}"
+      BEFORE ${operation} ON "Reservation"
+      WHEN NEW."status" = 'confirmed'
+        AND EXISTS (SELECT 1 FROM "Property" WHERE "id" = NEW."propertyId" AND "financialModel" = 'parking')
+        AND EXISTS (
+          SELECT 1 FROM "Reservation"
+          WHERE "propertyId" = NEW."propertyId" AND "status" = 'confirmed'
+            AND "id" <> NEW."id" AND "checkIn" < NEW."checkOut" AND "checkOut" > NEW."checkIn"
+        )
+      BEGIN
+        SELECT RAISE(ABORT, 'parking_reservation_overlap');
+      END`),
   ];
 
   const financialSchema = `
@@ -2049,6 +2069,31 @@ CREATE INDEX IF NOT EXISTS "ChannelPerformanceMetric_channel_metric_periodEnd_id
       await prisma.cleaner.upsert({ where: { ownerUserId_normalizedName: { ownerUserId, normalizedName } },
         create: { ownerUserId, normalizedName, name }, update: {} });
     }
+  }
+
+  if (Number.isSafeInteger(ownerUserId) && ownerUserId > 0) {
+    const parkingSpaces = [
+      { anchor: "Sky Elite 331", name: "Sky Elite Parqueo 31", financialOperator: "deysi", monthlyRentMinor: 46_000 },
+      { anchor: "Luxe Suites 113", name: "Luxe Suites Parqueo 3", financialOperator: "milton", monthlyRentMinor: 30_000 },
+    ];
+    await prisma.$transaction(async (db) => {
+      const inventory = await db.property.findMany({
+        where: { userId: ownerUserId, name: { in: parkingSpaces.flatMap(({ anchor, name }) => [anchor, name]) } },
+        select: { name: true, financialModel: true },
+      });
+      if (!parkingSpaces.every(({ anchor }) => inventory.some(({ name }) => name === anchor))) return;
+
+      for (const { name, financialOperator, monthlyRentMinor } of parkingSpaces) {
+        const existing = inventory.find((property) => property.name === name);
+        if (!existing) {
+          await db.property.create({
+            data: { userId: ownerUserId, name, financialOperator, monthlyRentMinor, financialModel: "parking", cleaningEnabled: false, minNights: 1 },
+          });
+        } else if (existing.financialModel !== "parking") {
+          throw new Error(`Ya existe otra unidad llamada ${name}.`);
+        }
+      }
+    });
   }
 
   const pricingStrategy = await prisma.appSettings.findUnique({

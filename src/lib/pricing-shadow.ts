@@ -178,7 +178,7 @@ export async function generateShadowPrices(options: {
     getOfficialExchangeRate(),
     getPricingHistoricalCalibration(),
     prisma.property.findMany({
-      where: { id: { in: options.propertyIds }, isPaused: false },
+      where: { id: { in: options.propertyIds }, isPaused: false, financialModel: { not: "parking" } },
       select: { id: true, name: true, userId: true, pricingProfile: true },
     }),
     getPricingStrategyConfig(),
