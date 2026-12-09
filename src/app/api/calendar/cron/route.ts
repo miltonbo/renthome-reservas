@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { syncAllCalendars } from "@/lib/calendar-sync";
 import { prisma } from "@/lib/prisma";
 import { boliviaPublicationWindow, refreshOfficialExchangeRate } from "@/lib/bcb-exchange-rate";
@@ -8,6 +8,7 @@ import { syncAllMarketSignals } from "@/lib/pricing-market-calendar";
 import { refreshPricingHistoricalCalibration } from "@/lib/pricing-history-calibration";
 import { enqueuePricingAutomationRuns } from "@/lib/pricing-automation";
 import { refreshPricingFeedback } from "@/lib/pricing-feedback";
+import { maintainDamageEvidence } from "@/lib/damage-evidence";
 
 /**
  * GET /api/calendar/cron?secret=xxx
@@ -24,6 +25,8 @@ export async function GET(request: NextRequest) {
   if (!bearerOk && (!secret || secret !== expected)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+
+  after(() => maintainDamageEvidence().catch(console.error));
 
   await prisma.syncLog.create({
     data: {

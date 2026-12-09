@@ -1405,7 +1405,7 @@ export const CleaningSchedule = forwardRef<CleaningScheduleHandle, CleaningSched
           type="button"
           onClick={() => handleCopyDate(date, copyKey)}
           disabled={cleanings.length === 0}
-          className="flex items-center gap-1.5 rounded-md border border-[var(--line-2)] bg-[var(--line-2)] px-2.5 py-1.5 text-xs text-[var(--ink-2)] transition-colors hover:bg-[var(--bg-3)] disabled:cursor-not-allowed disabled:opacity-40"
+          className="flex items-center gap-1.5 rounded-md bg-[var(--brand-navy)] px-2.5 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
         >
           <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
             <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h3.75M9 15h3.75M9 18h3.75m3 .75H18a2.25 2.25 0 002.25-2.25V6.108c0-1.135-.845-2.098-1.976-2.192a48.424 48.424 0 00-1.123-.08m-5.801 0c-.065.21-.1.433-.1.664 0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75 2.25 2.25 0 00-.1-.664m-5.8 0A2.251 2.251 0 0113.5 2.25H15c1.012 0 1.867.668 2.15 1.586m-5.8 0c-.376.023-.75.05-1.124.08C9.095 4.01 8.25 4.973 8.25 6.108V8.25m0 0H4.875c-.621 0-1.125.504-1.125 1.125v11.25c0 .621.504 1.125 1.125 1.125h9.75c.621 0 1.125-.504 1.125-1.125V9.375c0-.621-.504-1.125-1.125-1.125H8.25z" />
@@ -1469,7 +1469,7 @@ export const CleaningSchedule = forwardRef<CleaningScheduleHandle, CleaningSched
                   : row.cleaning && <span className="inline-flex h-5 items-center rounded-full bg-emerald-500/10 px-2 text-[10px] font-bold leading-none text-emerald-400">Limpieza</span>}
                 {handoff?.checkoutAt && !handoff.readyAt && <span className="text-xs font-medium text-[var(--ink-2)]">Salida confirmada</span>}
                 {canChange && <button type="button" disabled={handoffs.saving !== null}
-                  className="min-h-11 rounded-md border border-[var(--line-2)] px-2.5 text-xs font-semibold hover:bg-[var(--bg-3)] disabled:opacity-60"
+                  className={`min-h-11 rounded-md px-2.5 text-xs font-semibold disabled:opacity-60 ${handoff.checkoutAt ? "border border-[var(--line-2)] hover:bg-[var(--bg-3)]" : "bg-[var(--brand-navy)] text-white hover:opacity-90"}`}
                   onClick={() => void handoffs.mark(handoff, handoff.checkoutAt ? "undo-checkout" : "checkout")}>
                   {handoffs.saving === handoff.id ? "Guardando…" : handoff.checkoutAt ? "Desmarcar salida"
                     : handoff.occupancy === "checkout-pending" ? "Confirmar salida" : "Liberar para limpieza"}
@@ -1588,7 +1588,7 @@ export const CleaningSchedule = forwardRef<CleaningScheduleHandle, CleaningSched
                   <button
                     onClick={() => handleCopyDate(todayStr, "today")}
                     disabled={!visibleDays.some((day) => day.date === todayStr)}
-                    className="flex items-center gap-1.5 rounded-md border border-[var(--line-2)] bg-[var(--line-2)] px-2.5 py-1.5 text-xs text-[var(--ink-2)] transition-colors hover:bg-[var(--line-2)]"
+                    className="flex items-center gap-1.5 rounded-md bg-[var(--brand-navy)] px-2.5 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-40"
                   >
                     <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                       <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h3.75M9 15h3.75M9 18h3.75m3 .75H18a2.25 2.25 0 002.25-2.25V6.108c0-1.135-.845-2.098-1.976-2.192a48.424 48.424 0 00-1.123-.08m-5.801 0c-.065.21-.1.433-.1.664 0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75 2.25 2.25 0 00-.1-.664m-5.8 0A2.251 2.251 0 0113.5 2.25H15c1.012 0 1.867.668 2.15 1.586m-5.8 0c-.376.023-.75.05-1.124.08C9.095 4.01 8.25 4.973 8.25 6.108V8.25m0 0H4.875c-.621 0-1.125.504-1.125 1.125v11.25c0 .621.504 1.125 1.125 1.125h9.75c.621 0 1.125-.504 1.125-1.125V9.375c0-.621-.504-1.125-1.125-1.125H8.25zM6.75 12h.008v.008H6.75V12zm0 3h.008v.008H6.75V15zm0 3h.008v.008H6.75V18z" />
@@ -1598,7 +1598,7 @@ export const CleaningSchedule = forwardRef<CleaningScheduleHandle, CleaningSched
                   <button
                     onClick={() => handleCopyDate(tomorrowStr, "tomorrow")}
                     disabled={!visibleDays.some((day) => day.date === tomorrowStr)}
-                    className="flex items-center gap-1.5 rounded-md border border-[var(--line-2)] bg-[var(--line-2)] px-2.5 py-1.5 text-xs text-[var(--ink-2)] transition-colors hover:bg-[var(--line-2)]"
+                    className="flex items-center gap-1.5 rounded-md bg-[var(--brand-navy)] px-2.5 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-40"
                   >
                     <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                       <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h3.75M9 15h3.75M9 18h3.75m3 .75H18a2.25 2.25 0 002.25-2.25V6.108c0-1.135-.845-2.098-1.976-2.192a48.424 48.424 0 00-1.123-.08m-5.801 0c-.065.21-.1.433-.1.664 0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75 2.25 2.25 0 00-.1-.664m-5.8 0A2.251 2.251 0 0113.5 2.25H15c1.012 0 1.867.668 2.15 1.586m-5.8 0c-.376.023-.75.05-1.124.08C9.095 4.01 8.25 4.973 8.25 6.108V8.25m0 0H4.875c-.621 0-1.125.504-1.125 1.125v11.25c0 .621.504 1.125 1.125 1.125h9.75c.621 0 1.125-.504 1.125-1.125V9.375c0-.621-.504-1.125-1.125-1.125H8.25z" />

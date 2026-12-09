@@ -6,6 +6,7 @@ import { parseCleaningPersonName } from "@/lib/cleaning-person-name";
 
 const control = "min-h-11 min-w-0 rounded-lg border border-[var(--line-2)] bg-[var(--bg)] px-2.5 text-sm";
 const secondary = control + " font-semibold hover:bg-[var(--bg-3)] disabled:opacity-60";
+const primary = "min-h-11 rounded-lg bg-[var(--brand-navy)] px-3 font-semibold text-white hover:opacity-90 disabled:opacity-60";
 
 export function CleaningPersonPicker({ room, date, people, refresh, manualId }: {
   room: { id: number; cleaner: CleaningPerson | null; readyAt: string | null };
@@ -50,7 +51,7 @@ export function CleaningPersonPicker({ room, date, people, refresh, manualId }: 
   return <div className="w-full text-sm">
     {!open ? <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
       {cleaner && <span className="text-[var(--ink-2)]"><strong>{room.readyAt ? "Realizada por" : "Asignada a"}</strong> {cleaner.name}</span>}
-      <button type="button" className={secondary} onClick={() => {
+      <button type="button" className={cleaner ? secondary : primary} onClick={() => {
         setSelected(cleaner ? String(cleaner.id) : "");
         setName("");
         setError("");
@@ -73,7 +74,7 @@ export function CleaningPersonPicker({ room, date, people, refresh, manualId }: 
       {error && <p role="alert" className="text-sm font-medium text-[var(--ink)]">{error}</p>}
       <div className="flex flex-wrap gap-2">
         <button type="submit" disabled={busy || !selected}
-          className="min-h-11 rounded-lg bg-[var(--ink)] px-3 font-semibold text-[var(--bg)] disabled:opacity-60">
+          className={primary}>
           {busy ? "Guardando…" : "Guardar asignación"}
         </button>
         <button type="button" disabled={busy} className={secondary} onClick={() => setOpen(false)}>Cancelar</button>

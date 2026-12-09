@@ -180,7 +180,7 @@ const COPY: Record<Locale, CopyShape> = {
   },
 };
 
-export type AppView = "dashboard" | "booking" | "calendar" | "cleaning" | "sync" | "guest-form" | "guests" | "settings" | "tasks" | "reports" | "profile";
+export type AppView = "dashboard" | "booking" | "calendar" | "cleaning" | "sync" | "guest-form" | "guests" | "settings" | "tasks" | "reports" | "profile" | "damage";
 
 interface GuestSearchResult {
   guestId: number;
@@ -209,6 +209,7 @@ interface TopBarProps {
   onOpenReservation?: (propertyId: number, reservationId: number) => void;
   username: string;
   userRole: string;
+  damageAvailable?: boolean;
   onLogout: () => void;
 }
 
@@ -222,6 +223,7 @@ export function TopBar({
   onOpenReservation,
   username,
   userRole,
+  damageAvailable = false,
   onLogout,
 }: TopBarProps) {
   const isSuperAdmin = userRole === "superadmin";
@@ -326,6 +328,10 @@ export function TopBar({
       onNavigate({ property: null, reservation: null, view: "booking" });
       return;
     }
+    if (view === "damage") {
+      onNavigate({ property: null, reservation: null, view: "damage" });
+      return;
+    }
     if (view === "cleaning") {
       onNavigate({ property: null, reservation: null, view: "cleaning" });
       return;
@@ -372,6 +378,7 @@ export function TopBar({
     { key: "calendar", label: c.tabCalendar, show: true },
     { key: "cleaning", label: c.tabCleaning, show: true },
     { key: "reports", label: c.tabReports, show: true },
+    { key: "damage", label: "Reportes de daños", show: damageAvailable },
     { key: "sync", label: c.tabProperty, show: true },
   ];
 

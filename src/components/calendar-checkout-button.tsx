@@ -45,7 +45,7 @@ export function CalendarCheckoutButton({ propertyId, date, stay }: { propertyId:
   </span>;
   return <>
     <button type="button" disabled={busy} onClick={() => void confirm()}
-      className="min-h-11 rounded-lg border border-emerald-500/55 px-3 text-sm font-semibold hover:bg-emerald-500/12 disabled:opacity-55">
+      className="min-h-11 rounded-lg bg-[var(--brand-navy)] px-3 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-55">
       {busy ? "Confirmando…" : "Confirmar salida"}
     </button>
     {error && <p role="alert" className="basis-full text-sm font-medium text-red-700 dark:text-red-300">{error}</p>}

@@ -197,6 +197,33 @@ async function main() {
     console.log("OK:", stmt.substring(0, 60) + "...");
   }
 
+  const damageSchema = [
+    `CREATE TABLE IF NOT EXISTS "DamageReport" (
+      "id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+      "propertyId" INTEGER NOT NULL REFERENCES "Property"("id") ON DELETE CASCADE,
+      "authorId" INTEGER REFERENCES "User"("id") ON DELETE SET NULL,
+      "incidentDate" TEXT NOT NULL, "description" TEXT NOT NULL,
+      "reservationId" INTEGER, "calendarEventId" INTEGER, "guestName" TEXT, "channel" TEXT,
+      "status" TEXT NOT NULL DEFAULT 'reported',
+      "paymentStatus" TEXT NOT NULL DEFAULT 'pending',
+      "repairStatus" TEXT NOT NULL DEFAULT 'pending',
+      "resolutionNote" TEXT, "resolvedAt" DATETIME, "deletedAt" DATETIME,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "updatedAt" DATETIME NOT NULL
+    )`,
+    `CREATE TABLE IF NOT EXISTS "DamageEvidence" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "reportId" INTEGER NOT NULL REFERENCES "DamageReport"("id") ON DELETE CASCADE,
+      "kind" TEXT NOT NULL, "status" TEXT NOT NULL,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "expiresAt" DATETIME NOT NULL,
+      "processingAt" DATETIME, "removedAt" DATETIME
+    )`,
+    'CREATE INDEX IF NOT EXISTS "DamageReport_propertyId_deletedAt_createdAt_idx" ON "DamageReport"("propertyId","deletedAt","createdAt")',
+    'CREATE INDEX IF NOT EXISTS "DamageReport_authorId_deletedAt_idx" ON "DamageReport"("authorId","deletedAt")',
+    'CREATE INDEX IF NOT EXISTS "DamageEvidence_reportId_idx" ON "DamageEvidence"("reportId")',
+    'CREATE INDEX IF NOT EXISTS "DamageEvidence_status_expiresAt_idx" ON "DamageEvidence"("status","expiresAt")',
+  ];
+  for (const statement of damageSchema) await prisma.$executeRawUnsafe(statement);
+
   // Calendar sync tables
   const calendarSchema = `
 CREATE TABLE IF NOT EXISTS "CalendarLink" (

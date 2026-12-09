@@ -42,6 +42,7 @@ model User {
   conversations             Conversation[]          @relation("ConversationOwner")
   assignedConversations     Conversation[]          @relation("ConversationAssignee")
   assignedConversationCases ConversationCase[]      @relation("ConversationCaseAssignee")
+  damageReports             DamageReport[]
 }
 
 // Short-lived 6-digit codes for email-verified signup and password
@@ -134,6 +135,7 @@ model Property {
   createdAt                  DateTime                   @default(now())
   updatedAt                  DateTime?
   reservations               Reservation[]
+  damageReports              DamageReport[]
   bookingOriginReservations  Reservation[]              @relation("BookingOriginalProperty")
   calendarLinks              CalendarLink[]
   calendarEvents             CalendarEvent[]
@@ -628,6 +630,47 @@ model MoneyMovement {
   @@index([reservationId])
   @@index([propertyId, occurredAt])
   @@index([receivedBy, currency, occurredAt])
+}
+
+model DamageReport {
+  id                Int              @id @default(autoincrement())
+  propertyId        Int
+  property          Property         @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  authorId          Int?
+  author            User?            @relation(fields: [authorId], references: [id], onDelete: SetNull)
+  incidentDate      String
+  description       String
+  reservationId     Int?
+  calendarEventId   Int?
+  guestName         String?
+  channel           String?
+  status            String           @default("reported")
+  paymentStatus     String           @default("pending")
+  repairStatus      String           @default("pending")
+  resolutionNote    String?
+  resolvedAt        DateTime?
+  deletedAt         DateTime?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+  evidence          DamageEvidence[]
+
+  @@index([propertyId, deletedAt, createdAt])
+  @@index([authorId, deletedAt])
+}
+
+model DamageEvidence {
+  id           String       @id
+  reportId     Int
+  report       DamageReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  kind         String
+  status       String
+  createdAt    DateTime     @default(now())
+  expiresAt    DateTime
+  processingAt DateTime?
+  removedAt    DateTime?
+
+  @@index([reportId])
+  @@index([status, expiresAt])
 }
 
 model MoneyAllocation {

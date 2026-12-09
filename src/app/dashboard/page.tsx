@@ -22,6 +22,8 @@ import { AnnouncementBanner } from "@/components/announcement-banner";
 import { CleanerApp } from "@/components/cleaner-app";
 import { RentHomeTurnoverBoard } from "@/components/renthome-turnover-board";
 import { RentHomePushControl } from "@/components/renthome-push-control";
+import { DamageReportsPanel } from "@/components/damage-reports-panel";
+import Link from "next/link";
 import type { Property, Guest, Reservation } from "@/lib/types";
 
 function CleanerShell({
@@ -45,6 +47,7 @@ function AppContent({
   const router = useRouter();
   const searchParams = useSearchParams();
   const [properties, setProperties] = useState<Property[]>([]);
+  const [damageAvailable, setDamageAvailable] = useState(false);
   const [guests, setGuests] = useState<Guest[]>([]);
   const [loadingProperties, setLoadingProperties] = useState(true);
 
@@ -392,6 +395,8 @@ function AppContent({
       return <TasksPanel />;
     }
 
+    if (activeView === "damage") return null;
+
     if (activeView === "reports") {
       // Reports follows the dashboard's selected property: when one is
       // picked, the panel shows that property's pipeline; with no
@@ -555,6 +560,7 @@ function AppContent({
         }
         username={user.username}
         userRole={user.role}
+        damageAvailable={damageAvailable}
         onLogout={handleLogout}
       />
       <SyncAlertsBanner />
@@ -572,6 +578,7 @@ function AppContent({
              <main> must have NO top padding for that view. Every other
              view gets the standard top breathing room here. */
           <div className={`${activeView === "dashboard" && !selectedPropertyId ? "h-full min-h-0" : ""} ${activeView === "calendar" ? "" : "pt-3 sm:pt-6 lg:pt-8"}`}>
+            <DamageReportsPanel administrator visible={activeView === "damage"} onAccess={setDamageAvailable} onOpen={() => navigate({ property: null, reservation: null, view: "damage" })} />
             {renderContent()}
           </div>
         )}
@@ -580,21 +587,33 @@ function AppContent({
   );
 }
 
+function CleaningSupervisorDashboard() {
+  const showDamage = useSearchParams().get("view") === "damage";
+  return <main className="editorial min-h-screen bg-[var(--bg)] px-3 py-5 text-[var(--ink)] sm:px-6">
+    <div className="mx-auto max-w-3xl">
+      <nav aria-label="Supervisión de limpieza" className="mb-5 flex flex-wrap gap-2 border-b border-[var(--line)] pb-3">
+        {[{ name: "Limpiezas", href: "/dashboard", active: !showDamage }, { name: "Reportes de daños", href: "/dashboard?view=damage", active: showDamage }].map((item) =>
+          <Link key={item.href} href={item.href} aria-current={item.active ? "page" : undefined} className={`rounded-lg px-3 py-2 text-sm font-semibold ${item.active ? "bg-[var(--brand-navy)] text-white" : "hover:bg-[var(--bg-3)]"}`}>
+            {item.name}
+          </Link>
+        )}
+      </nav>
+      {showDamage ? <DamageReportsPanel administrator={false} /> : <RentHomeTurnoverBoard />}
+      <button type="button" className="min-h-11 px-2 text-sm underline underline-offset-4" onClick={async () => {
+        await fetch("/api/auth/logout", { method: "POST" });
+        window.location.assign("/login");
+      }}>Cerrar sesión</button>
+    </div>
+  </main>;
+}
+
 export default function DashboardPage() {
   return (
     <Suspense fallback={<div className="editorial flex h-screen items-center justify-center bg-[var(--bg)] text-[var(--ink-3)]">Loading...</div>}>
       <AuthGuard>
         {(user) =>
           user.role === "cleaning_supervisor" ? (
-            <main className="editorial min-h-screen bg-[var(--bg)] px-3 py-5 text-[var(--ink)] sm:px-6">
-              <div className="mx-auto max-w-3xl">
-                <RentHomeTurnoverBoard />
-                <button type="button" className="min-h-11 px-2 text-sm underline underline-offset-4" onClick={async () => {
-                  await fetch("/api/auth/logout", { method: "POST" });
-                  window.location.assign("/login");
-                }}>Cerrar sesión</button>
-              </div>
-            </main>
+            <CleaningSupervisorDashboard />
           ) : user.role === "cleaner" ? (
             <CleanerShell user={user} />
           ) : (

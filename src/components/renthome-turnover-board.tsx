@@ -17,6 +17,7 @@ const calendar = new Intl.DateTimeFormat("es-BO", { dateStyle: "full", timeZone:
 const arrivalDay = new Intl.DateTimeFormat("es-BO", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
 const button = "inline-flex min-h-11 items-center justify-center rounded-lg px-3 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-60";
 const borderButton = button + " border border-[var(--line-2)] hover:bg-[var(--bg-3)]";
+const primaryButton = button + " bg-[var(--brand-navy)] text-white hover:opacity-90";
 
 function moveDate(date: string, days: number) {
   const target = new Date(date + "T00:00:00Z");
@@ -95,7 +96,7 @@ export function RentHomeTurnoverBoard({ administrator = false, fallback }: { adm
   function checkoutButton(row: Turnover) {
     if (!administrator || !current || current.date > current.today || row.readyAt
       || (!row.checkoutAt && !canConfirmTurnoverCheckout(row))) return null;
-    return <button type="button" disabled={saving !== null} className={borderButton}
+    return <button type="button" disabled={saving !== null} className={row.checkoutAt ? borderButton : primaryButton}
       onClick={() => void mark(row, row.checkoutAt ? "undo-checkout" : "checkout")}>
       {saving === row.id ? "Guardando…" : row.checkoutAt ? "Desmarcar salida"
         : row.departure || row.occupancy === "checkout-pending" ? "Confirmar salida" : "Liberar para limpieza"}
@@ -169,7 +170,7 @@ export function RentHomeTurnoverBoard({ administrator = false, fallback }: { adm
       {current && <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <p className="text-sm font-medium text-[var(--ink-2)] first-letter:uppercase">{calendar.format(new Date(current.date + "T00:00:00Z"))}</p>
         {administrator && <div className="grid w-full grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] gap-1.5 sm:flex sm:w-auto">
-          <button type="button" disabled={!cleaningCount} onClick={() => void copyCleanings()} className={borderButton + " gap-1.5 px-2 leading-tight sm:px-3"}>
+          <button type="button" disabled={!cleaningCount} onClick={() => void copyCleanings()} className={primaryButton + " gap-1.5 px-2 leading-tight sm:px-3"}>
             <Copy size={15} className="shrink-0" aria-hidden="true" />{copyFeedback && !copyFeedback.error ? "Limpiezas copiadas"
               : datedHeading("Copiar limpiezas", current.date, current.today, " de ")}
           </button>

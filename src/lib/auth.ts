@@ -168,7 +168,7 @@ async function _getSession(): Promise<{
       session.role = user.role;
       if (session.role === "cleaning_supervisor") {
         const pathname = (await headers()).get("x-pathname");
-        if (pathname?.startsWith("/api/") && ![
+        if (pathname?.startsWith("/api/") && pathname !== "/api/damage-reports" && !pathname.startsWith("/api/damage-reports/") && ![
           "/api/auth/session", "/api/auth/me", "/api/auth/logout",
           "/api/renthome-turnovers", "/api/renthome-turnovers/manual", "/api/renthome-push",
         ].includes(pathname)) return null;
