@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { AlertTriangle, Camera, Plus, ShieldAlert } from "lucide-react";
+import { AlertTriangle, Camera, Plus, ShieldAlert, X } from "lucide-react";
+import { useSearchParams } from "next/navigation";
 import {
   damageAge, damagePaymentOptions, damageRepairOptions, damageStatuses, maxDamageUploadBytes, type DamageReportItem,
 } from "@/lib/damage-report";
@@ -35,6 +36,7 @@ async function requestDamage(url: string, init?: RequestInit) {
 export function DamageReportsPanel({ administrator, visible = true, onOpen, onAccess }: {
   administrator: boolean; visible?: boolean; onOpen?: () => void; onAccess?: (allowed: boolean) => void;
 }) {
+  const searchParams = useSearchParams();
   const [data, setData] = useState<ReportData | null>(null);
   const [error, setError] = useState("");
   const [filter, setFilter] = useState("all");
@@ -94,10 +96,7 @@ export function DamageReportsPanel({ administrator, visible = true, onOpen, onAc
   };
 
   return <>
-    {overdue.length > 0 && <div role="status" className={`my-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border px-4 py-3 text-sm ${red ? "border-red-400 bg-red-500/10 text-red-800 dark:text-red-200" : "border-amber-400 bg-amber-500/15 text-amber-900 dark:text-amber-200"}`}>
-      <span className="flex items-center gap-2 font-semibold"><AlertTriangle size={18} aria-hidden />{overdue.length === 1 ? "Hay un reporte de daños sin resolver" : `Hay ${overdue.length} reportes de daños sin resolver`}</span>
-      {!visible && <button type="button" className="min-h-9 px-2 underline" onClick={onOpen}>Ver reportes</button>}
-    </div>}
+    {overdue.length > 0 && <DamageAlertBanner key={searchParams.toString()} count={overdue.length} red={red} onOpen={visible ? undefined : onOpen} />}
     {visible && <section className="mx-auto max-w-5xl space-y-4 pb-6">
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] pb-4">
         <div><h1 className="text-xl font-semibold">Reportes de daños</h1><p className="mt-1 text-sm text-[var(--ink-3)]">Daños e incidentes detectados en los departamentos.</p></div>
@@ -133,6 +132,25 @@ export function DamageReportsPanel({ administrator, visible = true, onOpen, onAc
     </section>}
     {critical && <CriticalReport key={critical.id} report={critical} onSaved={refresh} />}
   </>;
+}
+
+function DamageAlertBanner({ count, red, onOpen }: { count: number; red: boolean; onOpen?: () => void }) {
+  const [dismissed, setDismissed] = useState(false);
+  if (red && dismissed) return null;
+
+  return <div className={`my-3 flex flex-wrap items-center gap-x-2 rounded-lg border px-3 py-2 text-sm ${red ? "border-red-400 bg-red-500/10 text-red-800 dark:text-red-200" : "border-amber-400 bg-amber-500/15 text-amber-900 dark:text-amber-200"}`}>
+    <span role="status" className="flex flex-1 items-center gap-2 font-semibold">
+      <AlertTriangle size={18} className="shrink-0" aria-hidden />
+      {count === 1 ? "Hay un reporte de daños sin resolver" : `Hay ${count} reportes de daños sin resolver`}
+    </span>
+    <div className="ml-auto flex shrink-0 items-center">
+      {onOpen && <button type="button" className="min-h-11 px-2 underline" onClick={onOpen}>Ver reportes</button>}
+      {red && <button type="button" aria-label="Cerrar aviso de daños" onClick={() => setDismissed(true)}
+        className="inline-flex size-11 items-center justify-center rounded-md hover:bg-red-500/10 focus-visible:outline-2 focus-visible:outline-offset-2">
+        <X size={18} aria-hidden />
+      </button>}
+    </div>
+  </div>;
 }
 
 function ReportForm({ report, data, onClose, onSaved }: {
