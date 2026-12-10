@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET, PATCH, POST } from "./route";
 
 const mocks = vi.hoisted(() => ({
@@ -20,7 +20,6 @@ const mocks = vi.hoisted(() => ({
 vi.mock("next/server", () => ({ after: (send: () => Promise<void>) => send() }));
 vi.mock("@/lib/auth", () => ({ getSession: mocks.getSession }));
 vi.mock("@/lib/renthome", () => ({ rentHomeOwner: () => 1 }));
-vi.mock("@/lib/messaging-availability", () => ({ boliviaDateString: () => "2026-11-27" }));
 vi.mock("@/lib/renthome-turnovers", () => ({ listTurnovers: mocks.listTurnovers }));
 vi.mock("@/lib/renthome-push", () => ({
   supervisorRole: "cleaning_supervisor",
@@ -57,11 +56,15 @@ function assign(name: string) {
 describe("RentHome cleaning handoff", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-27T19:59:59Z"));
     mocks.notify.mockResolvedValue(undefined);
     mocks.updateMany.mockResolvedValue({ count: 0 });
     mocks.getSession.mockResolvedValue({ userId: 1, role: "user" });
     mocks.listTurnovers.mockResolvedValue([{ id: 5, name: "Sky Elite 528", scheduled: true, checkoutAt: null, readyAt: null }]);
   });
+
+  afterEach(() => vi.useRealTimers());
 
   it("notifies supervisors once even when a concurrent checkout wins", async () => {
     mocks.create.mockResolvedValueOnce({}).mockRejectedValueOnce({ code: "P2002" });
@@ -119,6 +122,43 @@ describe("RentHome cleaning handoff", () => {
     expect((await submit("checkout")).status).toBe(404);
     expect(mocks.create).not.toHaveBeenCalled();
     expect(mocks.notify).not.toHaveBeenCalled();
+  });
+
+  it("opens advance checkout at 16:00 Bolivia time and records it against tomorrow’s cleaning", async () => {
+    const tomorrow = "2026-11-28";
+    const room = { id: 5, name: "QA", scheduled: true, checkoutAt: null, readyAt: null,
+      departure: { channel: "direct" }, occupancy: "checkout-pending", departureMatches: true };
+    mocks.listTurnovers.mockResolvedValue([room]);
+    const agenda = new Request(`http://localhost/api/renthome-turnovers?date=${tomorrow}`);
+    const departure = new Request(`http://localhost/api/renthome-turnovers?date=${tomorrow}&checkoutProperty=5&reservationId=12`);
+    expect(await (await GET(agenda)).json()).toMatchObject({ checkoutThrough: "2026-11-27" });
+    expect(await (await GET(departure)).json()).toEqual({ state: "unavailable" });
+    expect((await submit("checkout", tomorrow)).status).toBe(400);
+
+    const releasedAt = new Date("2026-11-27T20:00:00Z");
+    vi.setSystemTime(releasedAt);
+    expect(await (await GET(agenda)).json()).toMatchObject({ checkoutThrough: tomorrow });
+    expect(await (await GET(departure)).json()).toEqual({ state: "pending" });
+    expect((await submit("checkout", tomorrow)).status).toBe(200);
+    expect(mocks.create).toHaveBeenCalledExactlyOnceWith({ data: { propertyId: 5, date: tomorrow, checkoutAt: releasedAt, checkoutBy: 1 } });
+    expect(mocks.notify).toHaveBeenCalledExactlyOnceWith("supervisors", expect.objectContaining({
+      title: "Salida confirmada para la limpieza de mañana en QA",
+      path: `/dashboard?view=cleaning&turnoverDate=${tomorrow}#renthome-turnovers`,
+    }), 5);
+
+    mocks.listTurnovers.mockResolvedValue([{ ...room, checkoutAt: releasedAt }]);
+    mocks.deleteMany.mockResolvedValue({ count: 1 });
+    expect((await submit("undo-checkout", tomorrow)).status).toBe(200);
+  });
+
+  it("restricts early confirmation to guest departures on the next calendar day", async () => {
+    vi.setSystemTime(new Date("2026-12-01T00:00:00Z")); // 20:00 on November 30 in Bolivia
+    expect((await submit("checkout", "2026-12-01")).status).toBe(409);
+    expect((await submit("checkout", "2026-12-02")).status).toBe(400);
+    mocks.getSession.mockResolvedValue({ userId: 2, role: "cleaning_supervisor" });
+    expect((await submit("checkout", "2026-12-01")).status).toBe(403);
+    expect((await submit("ready", "2026-12-01")).status).toBe(400);
+    expect(mocks.create).not.toHaveBeenCalled();
   });
 
   it("lets supervision retract completion while preserving checkout, and prevents administrators undoing a ready room", async () => {

@@ -1426,8 +1426,9 @@ export const CleaningSchedule = forwardRef<CleaningScheduleHandle, CleaningSched
             const arrival = handoff ? arrivalOnDate(handoff, date) : null;
             const detailsId = "ready-details-" + date + "-" + propertyId;
             const detailsOpen = shownReadyDetails === detailsId;
-            const canChange = handoff && !handoff.readyAt && handoffs.current && date <= handoffs.current.today
-              && (handoff.checkoutAt || (handoff.scheduled && handoff.occupancy !== "staying" && handoff.occupancy !== "owner-use"));
+            const canChange = handoff && !handoff.readyAt && handoffs.current && date <= handoffs.current.checkoutThrough
+              && (handoff.checkoutAt || (handoff.scheduled && handoff.occupancy !== "staying" && handoff.occupancy !== "owner-use"
+                && (date <= handoffs.current.today || handoff.departure)));
             return (
             <div
               key={propertyId}

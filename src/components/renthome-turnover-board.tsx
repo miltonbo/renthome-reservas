@@ -94,8 +94,8 @@ export function RentHomeTurnoverBoard({ administrator = false, fallback }: { adm
   ] as const;
 
   function checkoutButton(row: Turnover) {
-    if (!administrator || !current || current.date > current.today || row.readyAt
-      || (!row.checkoutAt && !canConfirmTurnoverCheckout(row))) return null;
+    if (!administrator || !current || current.date > current.checkoutThrough || row.readyAt
+      || (!row.checkoutAt && (!canConfirmTurnoverCheckout(row) || (current.date > current.today && !row.departure)))) return null;
     return <button type="button" disabled={saving !== null} className={row.checkoutAt ? borderButton : primaryButton}
       onClick={() => void mark(row, row.checkoutAt ? "undo-checkout" : "checkout")}>
       {saving === row.id ? "Guardando…" : row.checkoutAt ? "Desmarcar salida"

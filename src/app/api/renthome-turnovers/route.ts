@@ -1,16 +1,23 @@
 import { after } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { boliviaDateString } from "@/lib/messaging-availability";
+import { addDateDays, boliviaDateString } from "@/lib/messaging-availability";
 import { listTurnovers } from "@/lib/renthome-turnovers";
 import { notifyRentHome, pushConfig, supervisorRole } from "@/lib/renthome-push";
 import { parseCleaningPersonName } from "@/lib/cleaning-person-name";
 import { cleaningPropertyScope, getRentHomeCleaningContext, validCleaningDate, validManualCleaningId } from "@/lib/renthome-cleaning-access";
 import { canConfirmTurnoverCheckout, parseCheckoutStay } from "@/lib/renthome-turnover-checkout";
 
+const boliviaHour = new Intl.DateTimeFormat("en-GB", { timeZone: "America/La_Paz", hour: "numeric", hourCycle: "h23" });
+
+function checkoutWindow(now: Date) {
+  const today = boliviaDateString(now);
+  return { today, checkoutThrough: Number(boliviaHour.format(now)) >= 16 ? addDateDays(today, 1) : today };
+}
+
 export async function GET(request: Request) {
   const ctx = await getRentHomeCleaningContext();
   if (!ctx) return Response.json({ error: "Acceso restringido." }, { status: 403 });
-  const today = boliviaDateString();
+  const { today, checkoutThrough } = checkoutWindow(new Date());
   const params = new URL(request.url).searchParams;
   const date = params.get("date") ?? today;
   if (!validCleaningDate(date)) return Response.json({ error: "La fecha no es válida." }, { status: 400 });
@@ -23,7 +30,7 @@ export async function GET(request: Request) {
       return Response.json({ error: "La estadía no es válida." }, { status: 400 });
     }
     const [row] = await listTurnovers(ctx.ownerId, date, ctx.scope, { propertyId, checkoutStay });
-    const state = date > today || !row?.departureMatches ? "unavailable"
+    const state = date > checkoutThrough || !row?.departureMatches ? "unavailable"
       : row.checkoutAt ? "confirmed" : row.readyAt ? "ready" : canConfirmTurnoverCheckout(row) ? "pending" : "unavailable";
     return Response.json({ state }, { headers: { "Cache-Control": "private, no-store" } });
   }
@@ -47,7 +54,7 @@ export async function GET(request: Request) {
       where: propertyScope, select: { id: true, name: true }, orderBy: { name: "asc" },
     }),
   ]);
-  return Response.json({ today, date, rows, people, manualCleanings, properties,
+  return Response.json({ today, checkoutThrough, date, rows, people, manualCleanings, properties,
     supervisorSubscribed: supervisorDevices === undefined ? undefined : supervisorDevices > 0 }, {
     headers: { "Cache-Control": "private, no-store" },
   });
@@ -110,12 +117,17 @@ export async function POST(request: Request) {
   const body = await request.json().catch(() => null);
   const { propertyId, date, action, stay } = body ?? {};
   const checkoutStay = stay === undefined ? undefined : parseCheckoutStay(stay);
-  if (!Number.isSafeInteger(propertyId) || !validCleaningDate(date) || date > boliviaDateString()
+  if (!Number.isSafeInteger(propertyId) || !validCleaningDate(date)
     || !["checkout", "undo-checkout", "ready", "reopen"].includes(action)
     || (stay !== undefined && (action !== "checkout" || !checkoutStay))) {
     return Response.json({ error: "La acción o fecha no es válida." }, { status: 400 });
   }
   const cleaningAction = action === "ready" || action === "reopen";
+  const now = new Date();
+  const { today, checkoutThrough } = checkoutWindow(now);
+  if (date > (cleaningAction ? today : checkoutThrough)) {
+    return Response.json({ error: "La acción todavía no está disponible para esta fecha." }, { status: 400 });
+  }
   if (ctx.supervisor !== cleaningAction) {
     return Response.json({ error: "Tu rol no permite esta acción." }, { status: 403 });
   }
@@ -123,7 +135,6 @@ export async function POST(request: Request) {
     .find((item) => item.id === propertyId);
   if (!row) return Response.json({ error: "La salida ya no figura para esta fecha." }, { status: 404 });
   if (checkoutStay && !row.departureMatches) return Response.json({ error: "La reserva seleccionada ya no corresponde a esta salida." }, { status: 409 });
-  const now = new Date();
   let changed = false;
   if (action === "undo-checkout") {
     if (!row.checkoutAt) return Response.json({ ok: true });
@@ -153,6 +164,7 @@ export async function POST(request: Request) {
     if (!changed) return Response.json({ error: "El estado cambió. Actualiza la agenda y vuelve a intentarlo." }, { status: 409 });
   } else if (action === "checkout") {
     if (row.readyAt) return Response.json({ error: "La limpieza ya fue completada." }, { status: 409 });
+    if (date > today && !row.departure) return Response.json({ error: "Solo se puede confirmar por adelantado la salida de un huésped." }, { status: 409 });
     if (!row.departure && !row.scheduled && !row.checkoutAt) return Response.json({ error: "No hay una salida o limpieza programada." }, { status: 409 });
     if (!row.checkoutAt && ["staying", "owner-use"].includes(row.occupancy)) {
       return Response.json({ error: "El calendario indica una estadía en curso. Revisa las fechas antes de liberar el departamento." }, { status: 409 });
@@ -194,7 +206,7 @@ export async function POST(request: Request) {
   if (changed && (cleaningAction || row.scheduled) && pushConfig()) {
     const message = {
       title: action === "undo-checkout" ? "Se desmarcó la salida de " + row.name
-        : action === "checkout" ? "Ya se puede iniciar la limpieza de " + row.name
+        : action === "checkout" ? (date > today ? "Salida confirmada para la limpieza de mañana en " : "Ya se puede iniciar la limpieza de ") + row.name
         : action === "reopen" ? "Limpieza pendiente en " + row.name : row.name + " limpio y listo",
       body: "",
       path: "/dashboard?view=cleaning&turnoverDate=" + date + (action === "ready" ? "&turnoverTab=ready" : "") + "#renthome-turnovers",

@@ -28,7 +28,7 @@ export type Turnover = {
   cleaner: CleaningPerson | null;
 };
 export type TurnoverAction = "checkout" | "undo-checkout" | "ready" | "reopen";
-type Board = { today: string; date: string; rows: Turnover[]; people?: CleaningPerson[]; supervisorSubscribed?: boolean;
+type Board = { today: string; checkoutThrough: string; date: string; rows: Turnover[]; people?: CleaningPerson[]; supervisorSubscribed?: boolean;
   manualCleanings?: ManualCleaning[]; properties?: CleaningPerson[] };
 const endpoint = "/api/renthome-turnovers";
 
