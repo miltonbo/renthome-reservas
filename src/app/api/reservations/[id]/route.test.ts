@@ -115,6 +115,20 @@ it("preserves a confirmed RentHome website price", async () => {
   expect(mocks.reservationUpdate).not.toHaveBeenCalled();
 });
 
+it("requires explicit USD amounts when editing a legacy Vrbo price", async () => {
+  mocks.reservationFindUnique.mockResolvedValue({
+    ...original, platform: "vrbo", linkedEventUid: null, priceCurrency: "BOB", totalPrice: 1200, nightlyPrice: 300,
+  });
+  expect((await PATCH(patchRequest({ priceCurrency: "USD" }), patchParams())).status).toBe(400);
+  expect((await PATCH(patchRequest({ priceCurrency: "BOB", totalPrice: 100 }), patchParams())).status).toBe(400);
+  expect(mocks.reservationUpdate).not.toHaveBeenCalled();
+
+  expect((await PATCH(patchRequest({ priceCurrency: "USD", totalPrice: 100, nightlyPrice: 25 }), patchParams())).status).toBe(200);
+  expect(mocks.reservationUpdate).toHaveBeenCalledWith(expect.objectContaining({
+    data: expect.objectContaining({ priceCurrency: "USD", totalPrice: 100, nightlyPrice: 25 }),
+  }));
+});
+
 it("rejects moving an accommodation to a different building while it has a linked parking reservation", async () => {
   mocks.reservationFindUnique.mockResolvedValue({
     ...original,

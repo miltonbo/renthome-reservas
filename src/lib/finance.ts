@@ -5,7 +5,7 @@ export const FINANCIAL_PEOPLE = ["deysi", "milton"] as const;
 export type FinancialPerson = (typeof FINANCIAL_PEOPLE)[number];
 
 export const PAYMENT_METHODS = [
-  "qr", "cash", "takenos", "qpos", "binance", "transfer", "sepa", "airbnb",
+  "qr", "cash", "takenos", "qpos", "binance", "transfer", "sepa", "airbnb", "vrbo",
 ] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 
@@ -13,6 +13,7 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   qr: "QR",
   transfer: "Transferencia",
   airbnb: "Airbnb",
+  vrbo: "Vrbo",
   binance: "Binance",
   takenos: "Takenos",
   qpos: "QPos",
@@ -40,6 +41,15 @@ export function allowedCurrencies(method: PaymentMethod): readonly MoneyCurrency
 
 export function isMethodCurrencyValid(method: PaymentMethod, currency: MoneyCurrency): boolean {
   return allowedCurrencies(method).includes(currency);
+}
+
+export const VRBO_PAYOUT_RECEIVER = "milton" as const;
+
+export function movementReceiver(platform: string, movement: { type: string; receivedBy: string | null }) {
+  if (platform.trim().toLowerCase() === "vrbo" && (movement.type === "lodging" || movement.type === "additional")) {
+    return VRBO_PAYOUT_RECEIVER;
+  }
+  return isFinancialPerson(movement.receivedBy) ? movement.receivedBy : null;
 }
 
 export function amountToMinor(amount: number): number {

@@ -29,6 +29,7 @@ async function loadManageableReservation(
       platform: true,
       priceCurrency: true,
       totalPrice: true,
+      nightlyPrice: true,
       guaranteeAmount: true,
       guaranteeCurrency: true,
       settledManuallyAt: true,
@@ -183,11 +184,21 @@ export async function PATCH(
       }
       data[field] = body[field];
     }
-    const nextPlatform = String(body.platform ?? owned.platform).toLowerCase();
+    const nextPlatform = String(body.platform ?? owned.platform).trim().toLowerCase();
     const pricingChanged = body.platform !== undefined || body.nightlyPrice !== undefined || body.totalPrice !== undefined || body.priceCurrency !== undefined;
     const nextPriceCurrency = body.priceCurrency ?? owned.priceCurrency;
     if (pricingChanged && (nextPlatform === "airbnb" || nextPlatform === "booking") && nextPriceCurrency !== "USD") {
       return NextResponse.json({ error: `${nextPlatform === "booking" ? "Booking" : "Airbnb"} amounts must use USD` }, { status: 400 });
+    }
+    if (nextPlatform === "vrbo" && pricingChanged) {
+      if (body.priceCurrency === "BOB") {
+        return NextResponse.json({ error: "Las reservas de Vrbo se registran en USD." }, { status: 400 });
+      }
+      if (owned.priceCurrency !== "USD" && ((owned.totalPrice != null && body.totalPrice === undefined) || (owned.nightlyPrice != null && body.nightlyPrice === undefined))) {
+        return NextResponse.json({ error: "Ingresa nuevamente los importes del hospedaje en USD." }, { status: 400 });
+      }
+      data.priceCurrency = "USD";
+      if (body.platform !== undefined) data.platform = "vrbo";
     }
     if (body.guaranteeCurrency !== undefined) {
       if (body.guaranteeCurrency !== "BOB") return NextResponse.json({ error: "Guarantees must use BOB" }, { status: 400 });

@@ -3,7 +3,7 @@ import ExcelJS from "exceljs";
 import { getSession } from "@/lib/auth";
 import { listAccessiblePropertyIds } from "@/lib/ownership";
 import { prisma } from "@/lib/prisma";
-import { bookingCommission, bookingCommissionLiability, financialAllocations, parkingCashPeriod, reconciliableMovementAmounts, segmentReconciliationStatus } from "@/lib/finance";
+import { bookingCommission, bookingCommissionLiability, financialAllocations, movementReceiver, parkingCashPeriod, reconciliableMovementAmounts, segmentReconciliationStatus } from "@/lib/finance";
 import { loadAdministrationCheckouts } from "@/lib/administration";
 import { groupClosedDateOverrides } from "@/lib/date-overrides";
 import { ownerName, ownerReportBasis, ownerReservationAmounts, roundReportMoney } from "@/lib/owner-report";
@@ -261,8 +261,8 @@ export async function GET(request: NextRequest) {
         }
       }
     } else {
-      const receiver = movement.receivedBy as Person;
-      if (people.includes(receiver)) received[receiver][currency] += effectiveAmount;
+      const receiver = movementReceiver(movement.reservation.platform, movement);
+      if (receiver) received[receiver][currency] += effectiveAmount;
     }
   }
 
@@ -300,8 +300,8 @@ export async function GET(request: NextRequest) {
         entitled[allocation.person][currency] += allocation.amountMinor;
       }
     } else {
-      const receiver = movement.receivedBy as Person;
-      if (people.includes(receiver)) held[receiver][currency] += effectiveAmount;
+      const receiver = movementReceiver(movement.reservation.platform, movement);
+      if (receiver) held[receiver][currency] += effectiveAmount;
       for (const allocation of policyAllocations) entitled[allocation.person][currency] += allocation.amountMinor;
     }
   }
@@ -440,8 +440,8 @@ export async function GET(request: NextRequest) {
       const currency = asCurrency(movement.currency);
       const amount = effectiveAmounts.get(movement.id) || 0;
       gross[currency] += amount;
-      const receiver = movement.receivedBy as Person;
-      if (people.includes(receiver)) collected[receiver][currency] += amount;
+      const receiver = movementReceiver(movement.reservation.platform, movement);
+      if (receiver) collected[receiver][currency] += amount;
     }
     return { propertyId: property.id, property: property.name, beneficiary: property.financialOperator as Person, monthlyRentMinor: property.monthlyRentMinor, gross, collected };
   });
@@ -588,7 +588,7 @@ export async function GET(request: NextRequest) {
     method: movement.paymentMethod,
     currency: asCurrency(movement.currency),
     amount: (effectiveAmounts.get(movement.id) || 0) / 100,
-    receivedBy: movement.receivedBy || "Distribución Airbnb",
+    receivedBy: movementReceiver(movement.reservation.platform, movement) || "Distribución Airbnb",
     note: movement.note || "",
   })));
   const buffer = await workbook.xlsx.writeBuffer();

@@ -5,6 +5,7 @@ import {
   allowedCurrencies,
   amountToMinor,
   bookingCommission,
+  movementReceiver,
   isMethodCurrencyValid,
   reconciliableMovementAmounts,
   segmentChargeStatus,
@@ -18,6 +19,7 @@ describe("DeptosBO finance rules", () => {
     expect(allowedCurrencies("qr")).toEqual(["BOB"]);
     expect(allowedCurrencies("transfer")).toEqual(["BOB"]);
     expect(allowedCurrencies("airbnb")).toEqual(["USD"]);
+    expect(allowedCurrencies("vrbo")).toEqual(["USD"]);
     expect(allowedCurrencies("binance")).toEqual(["USD"]);
     expect(allowedCurrencies("takenos")).toEqual(["USD"]);
     expect(allowedCurrencies("qpos")).toEqual(["BOB"]);
@@ -25,6 +27,13 @@ describe("DeptosBO finance rules", () => {
     expect(allowedCurrencies("cash")).toEqual(["BOB", "USD"]);
     expect(isMethodCurrencyValid("qr", "USD")).toBe(false);
     expect(isMethodCurrencyValid("qpos", "USD")).toBe(false);
+  });
+
+  it("attributes Vrbo receipts to Milton and keeps the recorded sender for refunds", () => {
+    expect(movementReceiver("Vrbo", { type: "lodging", receivedBy: "deysi" })).toBe("milton");
+    expect(movementReceiver("vrbo", { type: "additional", receivedBy: null })).toBe("milton");
+    expect(movementReceiver("vrbo", { type: "refund", receivedBy: "deysi" })).toBe("deysi");
+    expect(movementReceiver("direct", { type: "lodging", receivedBy: "deysi" })).toBe("deysi");
   });
 
   it("stores exact cent amounts", () => {

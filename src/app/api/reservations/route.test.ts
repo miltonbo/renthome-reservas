@@ -214,6 +214,41 @@ describe("POST /api/reservations — linked calendar source", () => {
     });
   });
 
+  it("defaults Vrbo reservations to USD and rejects prices in bolivianos", async () => {
+    expect((await POST(postRequest({ platform: "Vrbo", totalPrice: 100, priceCurrency: "BOB" }))).status).toBe(400);
+    expect(mocks.reservationCreate).not.toHaveBeenCalled();
+    expect((await POST(postRequest({ platform: "Vrbo", totalPrice: 100 }))).status).toBe(200);
+    expect(mocks.reservationCreate).toHaveBeenCalledWith({ data: expect.objectContaining({
+      platform: "vrbo", priceCurrency: "USD", totalPrice: 100,
+    }) });
+    expect(mocks.reservationCreate.mock.calls[0][0].data.moneyMovements).toBeUndefined();
+  });
+
+  it.each([
+    ["milton", [{ person: "milton", amountMinor: 8000 }, { person: "deysi", amountMinor: 2000 }]],
+    ["deysi", [{ person: "deysi", amountMinor: 10000 }]],
+  ])("records the claimed Vrbo payout under Milton for a property operated by %s", async (financialOperator, allocations) => {
+    mocks.propertyFindUniqueOrThrow.mockResolvedValue({ userId: 3, financialModel: "operator_split", financialOperator });
+    mocks.calendarEventFindFirst.mockResolvedValueOnce({
+      platform: "vrbo", uid: sourceUid, summary: "Reserved",
+      startDate: "2026-08-19", endDate: "2026-08-23",
+    });
+    const response = await POST(postRequest({
+      platform: "vrbo", linkedEventUid: sourceUid, linkedEventPlatform: "vrbo", linkedEventRole: "claim",
+      priceCurrency: "USD", totalPrice: 100, recordVrboReceipt: true,
+    }));
+    expect(response.status).toBe(200);
+    expect(mocks.reservationCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        platform: "vrbo", priceCurrency: "USD", linkedEventRole: "claim",
+        moneyMovements: { create: expect.objectContaining({
+          receivedBy: "milton", currency: "USD", amountMinor: 10000, paymentMethod: "vrbo",
+          allocations: { create: allocations.map((allocation) => expect.objectContaining(allocation)) },
+        }) },
+      }),
+    });
+  });
+
   it("stores the original Booking property separately from the physical property", async () => {
     const bookingOriginalPropertyId = 21;
 

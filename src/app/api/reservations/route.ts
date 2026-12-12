@@ -8,7 +8,7 @@ import { parseReservationDate } from "@/lib/reservation-dates";
 import { loadParkingAccommodation } from "@/lib/parking-reservation";
 import { loadEffectiveLinkedStayRange } from "@/lib/linked-stay";
 import { isAvailabilityBlockSummary } from "@/lib/calendar-event-kind";
-import { isCurrency } from "@/lib/finance";
+import { amountToMinor, financialAllocations, isCurrency, VRBO_PAYOUT_RECEIVER } from "@/lib/finance";
 import { recalculatePricingAfterReservation } from "@/lib/pricing-reservation-refresh";
 
 export async function GET(request: NextRequest) {
@@ -50,6 +50,7 @@ export async function POST(request: NextRequest) {
       nightlyPrice,
       totalPrice,
       priceCurrency,
+      recordVrboReceipt,
       guaranteeAmount,
       guaranteeCurrency,
       hasParking,
@@ -80,6 +81,7 @@ export async function POST(request: NextRequest) {
       (totalPrice !== undefined && totalPrice !== null &&
         (typeof totalPrice !== "number" || !Number.isFinite(totalPrice) || totalPrice < 0)) ||
       (priceCurrency !== undefined && !isCurrency(priceCurrency)) ||
+      (recordVrboReceipt !== undefined && typeof recordVrboReceipt !== "boolean") ||
       (guaranteeAmount !== undefined && guaranteeAmount !== null &&
         (typeof guaranteeAmount !== "number" || !Number.isFinite(guaranteeAmount) || guaranteeAmount < 0)) ||
       (guaranteeCurrency !== undefined && guaranteeCurrency !== "BOB") ||
@@ -104,7 +106,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Not found" }, { status: 404 });
     }
 
-    const property = await prisma.property.findUniqueOrThrow({ where: { id: propertyId }, select: { name: true, financialModel: true, userId: true } });
+    const property = await prisma.property.findUniqueOrThrow({ where: { id: propertyId }, select: { name: true, financialModel: true, userId: true, financialOperator: true, managementFeeBps: true, managementBeneficiary: true } });
     const isParking = property.financialModel === "parking";
     const stay = isParking && hasParkingLink
       ? await loadParkingAccommodation({ reservationId: parkingForReservationId, calendarEventId: parkingForCalendarEventId }, property, session)
@@ -214,7 +216,7 @@ export async function POST(request: NextRequest) {
       linkedEventUid !== "";
     const startDateStr = checkInDate.toISOString().substring(0, 10);
     const endDateStr = checkOutDate.toISOString().substring(0, 10);
-    let reservationPlatform = platform || "airbnb";
+    let reservationPlatform = requestedPlatform === "vrbo" ? "vrbo" : platform || "airbnb";
     let sourceIdentity: { platform: string; uid: string } | null = null;
     let sourceRole: "claim" | "extension" | null = null;
 
@@ -318,6 +320,14 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    if (reservationPlatform === "vrbo" && priceCurrency === "BOB") {
+      return NextResponse.json({ error: "Las reservas de Vrbo se registran en USD." }, { status: 400 });
+    }
+    const vrboReceiptMinor = recordVrboReceipt && typeof totalPrice === "number" ? amountToMinor(totalPrice) : 0;
+    if (recordVrboReceipt && (reservationPlatform !== "vrbo" || sourceRole !== "claim" || vrboReceiptMinor <= 0 || !Number.isSafeInteger(vrboReceiptMinor))) {
+      return NextResponse.json({ error: "Indica un monto recibido en USD para vincular el cobro de Vrbo." }, { status: 400 });
+    }
+
     const claimedSources = await prisma.reservation.findMany({
       where: {
         propertyId,
@@ -403,7 +413,12 @@ export async function POST(request: NextRequest) {
         linkedEventRole: sourceRole,
         ...(nightlyPrice !== undefined ? { nightlyPrice } : {}),
         ...(totalPrice !== undefined ? { totalPrice } : {}),
-        ...(priceCurrency !== undefined ? { priceCurrency } : {}),
+        ...(reservationPlatform === "vrbo" ? { priceCurrency: "USD" } : priceCurrency !== undefined ? { priceCurrency } : {}),
+        ...(vrboReceiptMinor > 0 && { moneyMovements: { create: {
+          propertyId, type: "lodging", amountMinor: vrboReceiptMinor, currency: "USD", paymentMethod: "vrbo",
+          receivedBy: VRBO_PAYOUT_RECEIVER, source: "manual",
+          allocations: { create: financialAllocations(vrboReceiptMinor, property) },
+        } } }),
         ...(guaranteeAmount !== undefined ? { guaranteeAmount } : {}),
         ...(guaranteeCurrency !== undefined ? { guaranteeCurrency: "BOB" } : {}),
         ...(hasParking !== undefined ? { hasParking } : {}),

@@ -126,7 +126,8 @@ export async function POST(request: NextRequest) {
       const get = (name: string) => (row[headerIndex[name]] ?? "").trim();
       const propertyIdRaw = get("propertyId");
       const name = get("name");
-      const platform = get("platform") || "airbnb";
+      const rawPlatform = get("platform") || "airbnb";
+      const platform = rawPlatform.toLowerCase() === "vrbo" ? "vrbo" : rawPlatform;
       const checkInRaw = get("checkIn");
       const checkOutRaw = get("checkOut");
 
@@ -192,6 +193,7 @@ export async function POST(request: NextRequest) {
           checkIn: v.checkIn,
           checkOut: v.checkOut,
           platform: v.platform,
+          ...(v.platform === "vrbo" && { priceCurrency: "USD" }),
           propertyId: v.propertyId,
         },
       });

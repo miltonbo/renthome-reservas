@@ -3,7 +3,7 @@ import { getSession } from "@/lib/auth";
 import { loadAdministrationCheckouts } from "@/lib/administration";
 import { prisma } from "@/lib/prisma";
 import { listAccessiblePropertyIds } from "@/lib/ownership";
-import { bookingCommission, bookingCommissionLiability, financialAllocations, parkingCashPeriod, reconciliableMovementAmounts, segmentReconciliationStatus } from "@/lib/finance";
+import { bookingCommission, bookingCommissionLiability, financialAllocations, movementReceiver, parkingCashPeriod, reconciliableMovementAmounts, segmentReconciliationStatus } from "@/lib/finance";
 
 type Person = "deysi" | "milton";
 type Currency = "BOB" | "USD";
@@ -122,8 +122,8 @@ export async function GET(request: NextRequest) {
       }
       continue;
     }
-    const receiver = movement.receivedBy as Person;
-    if (people.includes(receiver)) held[receiver][currency] += effectiveAmount;
+    const receiver = movementReceiver(movement.reservation.platform, movement);
+    if (receiver) held[receiver][currency] += effectiveAmount;
     for (const allocation of policyAllocations) entitled[allocation.person][currency] += allocation.amountMinor;
   }
 

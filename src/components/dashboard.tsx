@@ -16,7 +16,7 @@ import { useI18n } from "@/lib/i18n/context";
 import type { Locale } from "@/lib/i18n/translations";
 import type { Property, Reservation, CalendarLink, DateOverride } from "@/lib/types";
 import { isAdvisoryBookingEvent, isAvailabilityBlockEvent } from "@/lib/calendar-event-kind";
-import { segmentChargeStatus, USD_SETTLEMENT_TOLERANCE_BOB, usdReservationSettlementCheck } from "@/lib/finance";
+import { isMethodCurrencyValid, isPaymentMethod, movementReceiver as recordedMovementReceiver, PAYMENT_METHODS, PAYMENT_METHOD_LABELS, type PaymentMethod, VRBO_PAYOUT_RECEIVER, segmentChargeStatus, USD_SETTLEMENT_TOLERANCE_BOB, usdReservationSettlementCheck } from "@/lib/finance";
 import { downloadReservationReceipt } from "@/lib/reservation-receipt";
 import { PaymentReceiptButton } from "@/components/payment-receipt-button";
 import { groupContinuousClosedDateOverrides } from "@/lib/date-overrides";
@@ -765,6 +765,7 @@ export function Dashboard({
   const [movementAmount, setMovementAmount] = useState("");
   const [movementType, setMovementType] = useState<"lodging" | "additional">("lodging");
   const [movementMethod, setMovementMethod] = useState("qr");
+  const [vrboMethodChoice, setVrboMethodChoice] = useState<{ reservationId: number; method: PaymentMethod } | null>(null);
   const [movementCurrency, setMovementCurrency] = useState<"BOB" | "USD">("BOB");
   const [movementRecipient, setMovementRecipient] = useState<{ reservationId: number | null; person: "deysi" | "milton" } | null>(null);
   const [movementNote, setMovementNote] = useState("");
@@ -773,9 +774,9 @@ export function Dashboard({
   const [movementError, setMovementError] = useState("");
   const [savingSettlement, setSavingSettlement] = useState(false);
   const [settlementWarning, setSettlementWarning] = useState("");
-  const [airbnbGuestName, setAirbnbGuestName] = useState("");
-  const [airbnbAmount, setAirbnbAmount] = useState("");
-  const [savingAirbnbDetails, setSavingAirbnbDetails] = useState(false);
+  const [importedGuestName, setImportedGuestName] = useState("");
+  const [importedReceiptAmount, setImportedReceiptAmount] = useState("");
+  const [savingImportedDetails, setSavingImportedDetails] = useState(false);
   const [formExtensionOfId, setFormExtensionOfId] = useState<number | null>(null);
   const [formEditingId, setFormEditingId] = useState<number | null>(null);
   const [showCancelForm, setShowCancelForm] = useState(false);
@@ -970,7 +971,9 @@ export function Dashboard({
   useEffect(() => {
     if (formPlatformOptions.length === 0) return;
     if (!formPlatformOptions.includes(formPlatform)) {
-      setFormPlatform(formPlatformOptions[0]);
+      const platform = formPlatformOptions[0];
+      setFormPlatform(platform);
+      if (platform === "airbnb" || platform === "booking" || platform === "vrbo") setFormPriceCurrency("USD");
     }
   }, [formPlatformOptions, formPlatform]);
 
@@ -1290,11 +1293,19 @@ export function Dashboard({
     return totals;
   }, [formPriceCurrency, formTotalPrice, formGuaranteeCurrency, formGuarantee, formExtensionOfId, formIsParking]);
 
+  const needsVrboPrice = formPlatform === "vrbo" && formEditingId !== null && properties.some(({ reservations }) =>
+    reservations.some((reservation) => reservation.id === formEditingId && reservation.priceCurrency !== "USD"
+      && (reservation.nightlyPrice != null || reservation.totalPrice != null)));
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formName.trim() || !formCheckIn || !formCheckOut || !formPropertyId || savingReservation) return;
     if (!formIsParking && formPlatform === "booking" && !formEditingId && !formBookingOriginalPropertyId) {
       setReservationSaveError("Selecciona el departamento para el que Booking recibió originalmente la reserva.");
+      return;
+    }
+    if (needsVrboPrice && moneyValue(formNightlyPrice) === null && moneyValue(formTotalPrice) === null) {
+      setReservationSaveError("Ingresa nuevamente el importe del hospedaje en USD.");
       return;
     }
     setSavingReservation(true);
@@ -1307,7 +1318,7 @@ export function Dashboard({
       platform: formIsParking ? "direct" : formPlatform,
       nightlyPrice: moneyValue(formNightlyPrice),
       totalPrice: moneyValue(formTotalPrice),
-      priceCurrency: formPriceCurrency,
+      priceCurrency: formPlatform === "vrbo" ? "USD" as const : formPriceCurrency,
       guaranteeAmount: formIsParking ? null : moneyValue(formGuarantee),
       guaranteeCurrency: "BOB" as const,
       hasParking: !formIsParking && formHasParking,
@@ -1450,9 +1461,11 @@ export function Dashboard({
     setFormName(reservation.name);
     setFormCheckIn(reservationDateKey(reservation.checkIn));
     setFormCheckOut(reservationDateKey(reservation.checkOut));
-    setFormNightlyPrice(reservation.nightlyPrice == null ? "" : formatMoneyInput(reservation.nightlyPrice));
-    setFormTotalPrice(reservation.totalPrice == null ? "" : formatMoneyInput(reservation.totalPrice));
-    setFormPriceCurrency(reservation.platform === "airbnb" || reservation.platform === "booking" ? "USD" : reservation.priceCurrency || "BOB");
+    const platform = normalizedPlatform(reservation.platform);
+    const legacyVrboPrice = platform === "vrbo" && reservation.priceCurrency !== "USD";
+    setFormNightlyPrice(legacyVrboPrice || reservation.nightlyPrice == null ? "" : formatMoneyInput(reservation.nightlyPrice));
+    setFormTotalPrice(legacyVrboPrice || reservation.totalPrice == null ? "" : formatMoneyInput(reservation.totalPrice));
+    setFormPriceCurrency(platform === "airbnb" || platform === "booking" || platform === "vrbo" ? "USD" : reservation.priceCurrency || "BOB");
     setFormGuarantee(reservation.guaranteeAmount == null ? "" : formatMoneyInput(reservation.guaranteeAmount));
     setFormGuaranteeCurrency("BOB");
     setFormHasParking(Boolean(reservation.hasParking));
@@ -1461,7 +1474,7 @@ export function Dashboard({
     setFormParkingTotalPrice(reservation.parkingTotalPrice == null ? "" : formatMoneyInput(reservation.parkingTotalPrice));
     setFormParkingCurrency(reservation.parkingCurrency || reservation.priceCurrency || "BOB");
     setFormNote(reservation.note || "");
-    setFormPlatform(reservation.platform || "direct");
+    setFormPlatform(platform || "direct");
     setFormBookingOriginalPropertyId(reservation.bookingOriginalPropertyId || "");
     setPriceSource("nightly");
     setParkingPriceSource("nightly");
@@ -1507,7 +1520,19 @@ export function Dashboard({
     }
   }, [inspectedContext, movementMethod]);
 
-  const movementReceiver = movementRecipient?.reservationId === inspectedReservationId ? movementRecipient.person
+  const inspectedVrbo = normalizedPlatform(inspectedContext?.selected.platform) === "vrbo";
+  const paymentMethod = inspectedVrbo
+    ? (vrboMethodChoice?.reservationId === inspectedReservationId ? vrboMethodChoice.method : "vrbo")
+    : movementMethod;
+  const changePaymentMethod = (method: string) => {
+    if (!inspectedVrbo) {
+      selectMovementMethod(method);
+    } else if (inspectedReservationId !== null && isPaymentMethod(method)) {
+      setVrboMethodChoice({ reservationId: inspectedReservationId, method });
+    }
+  };
+  const paymentCurrency = inspectedVrbo ? "USD" : movementCurrency;
+  const movementReceiver = inspectedVrbo ? VRBO_PAYOUT_RECEIVER : movementRecipient?.reservationId === inspectedReservationId ? movementRecipient.person
     : inspectedContext?.property.financialModel === "parking" ? inspectedContext.property.financialOperator ?? "milton"
     : inspectedContext?.property.financialModel === "owner_fee" && inspectedContext.property.managementBeneficiary === "milton" ? "milton" : "deysi";
 
@@ -1533,8 +1558,8 @@ export function Dashboard({
     const response = await fetch(`/api/reservations/${reservationId}/money-movements`, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        type: paymentType, amount, currency: movementCurrency,
-        paymentMethod: movementMethod, receivedBy: movementReceiver,
+        type: paymentType, amount, currency: paymentCurrency,
+        paymentMethod, receivedBy: movementReceiver,
         note: inspectedParking ? undefined : movementNote.trim(),
       }),
     });
@@ -1592,38 +1617,44 @@ export function Dashboard({
     }
   };
 
-  const saveImportedAirbnb = async (propertyId: number, stay: MasterCalendarStay) => {
-    const amount = Number(airbnbAmount);
-    if (!airbnbGuestName.trim() || !stay.uid || !Number.isFinite(amount) || amount <= 0) return;
-    setSavingAirbnbDetails(true);
+  const saveImportedDetails = async (propertyId: number, stay: MasterCalendarStay) => {
+    const amount = Number(importedReceiptAmount);
+    if (!importedGuestName.trim() || !stay.uid || !Number.isFinite(amount) || amount <= 0) return;
+    const platform = stay.platform;
+    if (platform !== "airbnb" && platform !== "vrbo") return;
+    setSavingImportedDetails(true);
     setMovementError("");
     const reservationResponse = await fetch("/api/reservations", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        name: airbnbGuestName.trim(), propertyId, platform: "airbnb",
+        name: importedGuestName.trim(), propertyId, platform,
         checkIn: toLocalDateStr(stay.start), checkOut: toLocalDateStr(stay.end),
         totalPrice: amount, priceCurrency: "USD",
-        linkedEventUid: stay.uid, linkedEventPlatform: "airbnb", linkedEventRole: "claim",
+        linkedEventUid: stay.uid, linkedEventPlatform: platform, linkedEventRole: "claim",
+        recordVrboReceipt: platform === "vrbo",
       }),
     });
     if (!reservationResponse.ok) {
       const body = await reservationResponse.json().catch(() => ({}));
-      setSavingAirbnbDetails(false);
-      setMovementError(body.error || "No se pudieron guardar los datos de Airbnb.");
+      setSavingImportedDetails(false);
+      setMovementError(body.error || `No se pudieron guardar los datos de ${platformDisplayName(platform)}.`);
       return;
     }
-    const reservation = await reservationResponse.json();
-    const movementResponse = await fetch(`/api/reservations/${reservation.id}/money-movements`, {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ type: "lodging", amount, currency: "USD", paymentMethod: "airbnb", note: "Monto recibido por Airbnb" }),
-    });
-    setSavingAirbnbDetails(false);
-    if (!movementResponse.ok) {
-      const body = await movementResponse.json().catch(() => ({}));
-      setMovementError(body.error || "La reserva se guardó, pero no su monto recibido.");
-      return;
+    if (platform === "airbnb") {
+      const reservation = await reservationResponse.json();
+      const movementResponse = await fetch(`/api/reservations/${reservation.id}/money-movements`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ type: "lodging", amount, currency: "USD", paymentMethod: "airbnb", note: "Monto recibido por Airbnb" }),
+      });
+      if (!movementResponse.ok) {
+        const body = await movementResponse.json().catch(() => ({}));
+        setSavingImportedDetails(false);
+        setMovementError(body.error || "La reserva se guardó, pero no su monto recibido.");
+        return;
+      }
     }
-    setAirbnbGuestName(""); setAirbnbAmount(""); setInspectedImportedStay(null);
+    setSavingImportedDetails(false);
+    setImportedGuestName(""); setImportedReceiptAmount(""); setInspectedImportedStay(null);
     await onRefresh?.();
   };
 
@@ -2045,7 +2076,7 @@ export function Dashboard({
           onOpenProperty={onSelectProperty}
           onOpenReservation={(_propertyId, reservationId) => { setSettlementWarning(""); setInspectedReservationId(reservationId); }}
           onOpenImportedStay={(propertyId, stay) => {
-            setAirbnbGuestName(""); setAirbnbAmount(""); setMovementError("");
+            setImportedGuestName(""); setImportedReceiptAmount(""); setMovementError("");
             setInspectedImportedStay({ propertyId, stay });
           }}
           onOpenStayTimes={(propertyId, stay) => {
@@ -2503,12 +2534,12 @@ export function Dashboard({
                     <div className="min-w-0">
                       <span className={movement.amountMinor < 0 ? "font-medium text-red-500" : "font-medium text-[var(--ink)]"}>{currency} {amount}</span>
                       <span className="ml-2 rounded bg-[var(--bg-3)] px-1.5 py-0.5 font-medium text-[var(--ink-2)]">{concept}</span>
-                      <span className="ml-2 text-[var(--ink-3)]">{movement.paymentMethod === "cash" ? "Efectivo" : movement.paymentMethod === "transfer" ? "Transferencia" : movement.paymentMethod === "qpos" ? "QPos" : movement.paymentMethod.toUpperCase()}</span>
+                      <span className="ml-2 text-[var(--ink-3)]">{PAYMENT_METHOD_LABELS[movement.paymentMethod] ?? movement.paymentMethod.toUpperCase()}</span>
                       {inspectedParking && <span className="ml-2 text-[var(--ink-3)]">{new Date(movement.occurredAt).toLocaleDateString("es-BO", { timeZone: "America/La_Paz" })}</span>}
                       {movement.note && <p className="mt-0.5 text-[var(--ink-3)]">{movement.note}</p>}
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
-                      <span className="capitalize text-[var(--ink-3)]">{movement.receivedBy || "Distribución Airbnb"}</span>
+                      <span className="capitalize text-[var(--ink-3)]">{recordedMovementReceiver(inspectedContext.selected.platform, movement) || "Distribución Airbnb"}</span>
                       <button type="button" disabled={deletingMovementId != null} onClick={() => deleteMoneyMovement(movement.id)}
                         className={inspectedParking ? "min-h-10 rounded-md border border-red-500/30 px-2 font-semibold text-red-600 hover:bg-red-500/10 disabled:opacity-50 dark:text-red-400" : "grid size-5 place-items-center rounded-full text-[var(--ink-4)] hover:bg-red-500/15 hover:text-red-400 disabled:opacity-40"}
                         aria-label={`Eliminar ${inspectedParking ? "cobro" : "ingreso"} de ${currency} ${amount}`} title="Eliminar este registro">
@@ -2526,10 +2557,19 @@ export function Dashboard({
               </summary>
               <div className="border-t border-[var(--line-2)] px-3 pb-3">
               <div className="mt-2 grid grid-cols-2 gap-2">
-                {!inspectedParking && <select aria-label="Concepto del pago" disabled={movementMethod === "airbnb"} value={movementType} onChange={(e) => setMovementType(e.target.value as typeof movementType)} className="col-span-2 h-9 rounded-lg border border-[var(--line-2)] bg-[var(--bg-2)] px-2 text-xs disabled:opacity-70"><option value="lodging">Hospedaje</option><option value="additional">Ingreso adicional</option></select>}
-                <select aria-label="Método de pago" value={movementMethod} onChange={(e) => selectMovementMethod(e.target.value)} className="h-9 rounded-lg border border-[var(--line-2)] bg-[var(--bg-2)] px-2 text-xs"><option value="qr">QR</option><option value="cash">Efectivo</option>{inspectedContext.selected.platform === "airbnb" && <option value="airbnb">Airbnb</option>}<option value="takenos">Takenos</option><option value="qpos">QPos</option><option value="binance">Binance</option><option value="transfer">Transferencia</option><option value="sepa">SEPA</option></select>
-                <div className="flex"><select aria-label="Moneda del ingreso" disabled={movementMethod !== "cash"} value={movementCurrency} onChange={(e) => setMovementCurrency(e.target.value as "BOB" | "USD")} className="h-9 rounded-l-lg border border-r-0 border-[var(--line-2)] bg-[var(--bg-2)] px-2 text-xs disabled:opacity-70"><option value="BOB">Bs</option><option value="USD">USD</option></select><input aria-label="Monto recibido" type="number" min="0.01" step="0.01" value={movementAmount} onChange={(e) => setMovementAmount(e.target.value)} className="h-9 min-w-0 flex-1 rounded-r-lg border border-[var(--line-2)] bg-[var(--bg-2)] px-2 text-xs" placeholder="Monto" /></div>
-                {movementMethod === "airbnb" ? <div className="flex h-9 items-center rounded-lg border border-[var(--line-2)] bg-[var(--bg-2)] px-2 text-xs text-[var(--ink-3)]">Distribución automática</div> : <select aria-label="Persona que recibió" value={movementReceiver} onChange={(e) => setMovementRecipient({ reservationId: inspectedReservationId, person: e.target.value as "deysi" | "milton" })} className={`h-9 rounded-lg border border-[var(--line-2)] bg-[var(--bg-2)] px-2 text-xs ${inspectedParking ? "col-span-2" : ""}`}><option value="deysi">Deysi</option><option value="milton">Milton</option></select>}
+                {!inspectedParking && <select aria-label="Concepto del pago" disabled={paymentMethod === "airbnb"} value={movementType} onChange={(e) => setMovementType(e.target.value as typeof movementType)} className="col-span-2 h-9 rounded-lg border border-[var(--line-2)] bg-[var(--bg-2)] px-2 text-xs disabled:opacity-70"><option value="lodging">Hospedaje</option><option value="additional">Ingreso adicional</option></select>}
+                <select aria-label="Método de pago" value={paymentMethod} onChange={(event) => changePaymentMethod(event.target.value)} className="h-9 rounded-lg border border-[var(--line-2)] bg-[var(--bg-2)] px-2 text-xs">
+                  {inspectedVrbo ? <>
+                    <option value="vrbo">Vrbo</option>
+                    {PAYMENT_METHODS.filter((method) => method !== "airbnb" && method !== "vrbo" && isMethodCurrencyValid(method, "USD")).map((method) =>
+                      <option key={method} value={method}>{PAYMENT_METHOD_LABELS[method]}</option>)}
+                  </> : <>
+                    <option value="qr">QR</option><option value="cash">Efectivo</option>{inspectedContext.selected.platform === "airbnb" && <option value="airbnb">Airbnb</option>}
+                    <option value="takenos">Takenos</option><option value="qpos">QPos</option><option value="binance">Binance</option><option value="transfer">Transferencia</option><option value="sepa">SEPA</option>
+                  </>}
+                </select>
+                <div className="flex"><select aria-label="Moneda del ingreso" disabled={inspectedVrbo || paymentMethod !== "cash"} value={paymentCurrency} onChange={(e) => setMovementCurrency(e.target.value as "BOB" | "USD")} className="h-9 rounded-l-lg border border-r-0 border-[var(--line-2)] bg-[var(--bg-2)] px-2 text-xs disabled:opacity-70"><option value="BOB">Bs</option><option value="USD">USD</option></select><input aria-label="Monto recibido" type="number" min="0.01" step="0.01" value={movementAmount} onChange={(e) => setMovementAmount(e.target.value)} className="h-9 min-w-0 flex-1 rounded-r-lg border border-[var(--line-2)] bg-[var(--bg-2)] px-2 text-xs" placeholder="Monto" /></div>
+                {paymentMethod === "airbnb" ? <div className="flex h-9 items-center rounded-lg border border-[var(--line-2)] bg-[var(--bg-2)] px-2 text-xs text-[var(--ink-3)]">Distribución automática</div> : <select aria-label="Persona que recibió" disabled={inspectedVrbo} value={movementReceiver} onChange={(e) => setMovementRecipient({ reservationId: inspectedReservationId, person: e.target.value as "deysi" | "milton" })} className={`h-9 rounded-lg border border-[var(--line-2)] bg-[var(--bg-2)] px-2 text-xs ${inspectedParking ? "col-span-2" : ""}`}><option value="deysi">Deysi</option><option value="milton">Milton</option></select>}
                 {!inspectedParking && <input aria-label="Nota del ingreso" value={movementNote} onChange={(e) => setMovementNote(e.target.value)} className="h-9 rounded-lg border border-[var(--line-2)] bg-[var(--bg-2)] px-2 text-xs" placeholder={requiresMovementNote ? "Motivo obligatorio" : "Nota opcional"} />}
               </div>
               <button type="button" disabled={savingMovement || !movementAmount || (requiresMovementNote && !movementNote.trim())} onClick={() => saveAdditionalIncome(inspectedContext.selected.id)} className="mt-2 w-full rounded-lg bg-[var(--brand-orange)] px-3 py-2 text-xs font-semibold text-white disabled:opacity-45">{savingMovement ? "Registrando…" : "Registrar ingreso"}</button>
@@ -2588,15 +2628,15 @@ export function Dashboard({
                   stay={{ platform: stay.platform, uid: stay.uid }} />
               </div>}
               {!isManualBlock && <p className="mt-5 rounded-lg bg-[var(--bg-2)] p-3 text-xs text-[var(--ink-3)]">La información importada por iCal no incluye datos personales, precios ni detalles del huésped.</p>}
-              {!isBlock && stay.platform === "airbnb" && <div className="mt-4 rounded-xl border border-[var(--brand-orange)]/30 bg-[var(--brand-orange-soft)] p-3">
-                <div className="text-sm font-semibold text-[var(--ink)]">Completar datos de Airbnb</div>
-                <p className="mt-1 text-xs text-[var(--ink-3)]">El monto representa el total ya recibido y se distribuirá automáticamente según el operador del departamento.</p>
+              {!isBlock && (stay.platform === "airbnb" || stay.platform === "vrbo") && <div className="mt-4 rounded-xl border border-[var(--brand-orange)]/30 bg-[var(--brand-orange-soft)] p-3">
+                <div className="text-sm font-semibold text-[var(--ink)]">Completar datos de {platformDisplayName(stay.platform)}</div>
+                <p className="mt-1 text-xs text-[var(--ink-3)]">{stay.platform === "vrbo" ? "Registra el monto recibido por Milton. El reparto se calcula según el acuerdo del departamento." : "El monto representa el total ya recibido y se distribuirá automáticamente según el operador del departamento."}</p>
                 <div className="mt-3 space-y-2">
-                  <input value={airbnbGuestName} onChange={(e) => setAirbnbGuestName(e.target.value)} className="h-10 w-full rounded-lg border border-[var(--line-2)] bg-[var(--bg)] px-3 text-sm" placeholder="Nombre del huésped" />
-                  <div className="flex"><span className="flex h-10 items-center rounded-l-lg border border-r-0 border-[var(--line-2)] bg-[var(--bg-2)] px-3 text-xs font-semibold">USD</span><input type="number" min="0.01" step="0.01" value={airbnbAmount} onChange={(e) => setAirbnbAmount(e.target.value)} className="h-10 min-w-0 flex-1 rounded-r-lg border border-[var(--line-2)] bg-[var(--bg)] px-3 text-sm" placeholder="Monto total recibido" /></div>
+                  <input value={importedGuestName} onChange={(e) => setImportedGuestName(e.target.value)} className="h-10 w-full rounded-lg border border-[var(--line-2)] bg-[var(--bg)] px-3 text-sm" placeholder="Nombre del huésped" />
+                  <div className="flex"><span className="flex h-10 items-center rounded-l-lg border border-r-0 border-[var(--line-2)] bg-[var(--bg-2)] px-3 text-xs font-semibold">USD</span><input type="number" min="0.01" step="0.01" value={importedReceiptAmount} onChange={(e) => setImportedReceiptAmount(e.target.value)} className="h-10 min-w-0 flex-1 rounded-r-lg border border-[var(--line-2)] bg-[var(--bg)] px-3 text-sm" placeholder="Monto total recibido" /></div>
                 </div>
                 {movementError && <p className="mt-2 text-xs text-red-500">{movementError}</p>}
-                <button type="button" disabled={savingAirbnbDetails || !airbnbGuestName.trim() || !airbnbAmount || !stay.uid} onClick={() => saveImportedAirbnb(inspectedImportedStay.propertyId, stay)} className="mt-3 w-full rounded-lg bg-[var(--brand-orange)] px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-45">{savingAirbnbDetails ? "Guardando…" : "Guardar huésped y monto recibido"}</button>
+                <button type="button" disabled={savingImportedDetails || !importedGuestName.trim() || !importedReceiptAmount || !stay.uid} onClick={() => saveImportedDetails(inspectedImportedStay.propertyId, stay)} className="mt-3 w-full rounded-lg bg-[var(--brand-orange)] px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-45">{savingImportedDetails ? "Guardando…" : "Guardar huésped y monto recibido"}</button>
                 {!stay.uid && <p className="mt-2 text-xs text-red-500">Este evento no tiene identificador iCal y no puede vincularse automáticamente.</p>}
               </div>}
             </div>
@@ -2669,7 +2709,7 @@ export function Dashboard({
               </label>
               {!formIsParking && <label>
                 <span className="mb-1.5 block text-xs font-medium text-[var(--ink-3)]">Canal</span>
-                <select value={formPlatform} onChange={(e) => { const platform = e.target.value; setFormPlatform(platform); if (platform === "airbnb" || platform === "booking") setFormPriceCurrency("USD"); if (platform !== "booking") setFormBookingOriginalPropertyId(""); }} className="h-10 w-full rounded-lg border border-[var(--line-2)] bg-[var(--bg-2)] px-3 text-sm text-[var(--ink)]">
+                <select value={formPlatform} onChange={(e) => { const platform = e.target.value; setFormPlatform(platform); if (platform === "vrbo" && formPriceCurrency !== "USD") { setFormNightlyPrice(""); setFormTotalPrice(""); } if (platform === "airbnb" || platform === "booking" || platform === "vrbo") setFormPriceCurrency("USD"); if (platform !== "booking") setFormBookingOriginalPropertyId(""); }} className="h-10 w-full rounded-lg border border-[var(--line-2)] bg-[var(--bg-2)] px-3 text-sm text-[var(--ink)]">
                   {formPlatformOptions.map((platform) => (
                     <option key={platform} value={platform}>
                       {locale === "es" && platform === "direct" ? "Directo" : platformDisplayName(platform)}
@@ -2707,7 +2747,7 @@ export function Dashboard({
                 ) : <DateSlider checkIn={formCheckIn} checkOut={formCheckOut} onChangeCheckIn={setFormCheckIn} onChangeCheckOut={setFormCheckOut} bookedDates={bookedDates} compact />}
               </div>}
               <label>
-                <span className="mb-1.5 flex items-center justify-between text-xs font-medium text-[var(--ink-3)]">Precio por noche <select aria-label="Moneda del hospedaje" disabled={formPlatform === "airbnb" || formPlatform === "booking"} value={formPriceCurrency} onChange={(e) => setFormPriceCurrency(e.target.value as "BOB" | "USD")} className="rounded border border-[var(--line-2)] bg-[var(--bg)] px-1.5 py-0.5 text-[10px] disabled:cursor-not-allowed disabled:opacity-70"><option value="BOB">Bs</option><option value="USD">USD</option></select></span>
+                <span className="mb-1.5 flex items-center justify-between text-xs font-medium text-[var(--ink-3)]">Precio por noche <select aria-label="Moneda del hospedaje" disabled={formPlatform === "airbnb" || formPlatform === "booking" || formPlatform === "vrbo"} value={formPriceCurrency} onChange={(e) => setFormPriceCurrency(e.target.value as "BOB" | "USD")} className="rounded border border-[var(--line-2)] bg-[var(--bg)] px-1.5 py-0.5 text-[10px] disabled:cursor-not-allowed disabled:opacity-70"><option value="BOB">Bs</option><option value="USD">USD</option></select></span>
                 <div className="relative">
                   <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-medium text-[var(--ink-4)]">{formPriceCurrency === "USD" ? "$" : "Bs"}</span>
                   <input
@@ -2740,6 +2780,7 @@ export function Dashboard({
                   />
                 </div>
               </label>
+              {needsVrboPrice && <p className="col-span-2 text-xs text-[var(--ink-3)]">La tarifa anterior está en bolivianos. Ingresa el importe correcto en USD para guardar.</p>}
               {!formIsParking && <label>
                 <span className="mb-1.5 flex items-center justify-between text-xs font-medium text-[var(--ink-3)]">Garantía {!formExtensionOfId && <span className="rounded bg-[var(--bg-3)] px-1.5 py-0.5 text-[10px]">Bs</span>}</span>
                 {formExtensionOfId ? (

@@ -1,3 +1,5 @@
+import type { PaymentMethod } from "@/lib/finance";
+
 export interface Guest {
   id: number;
   fullName: string;
@@ -93,7 +95,7 @@ export interface MoneyMovement {
   type: "lodging" | "parking" | "guarantee" | "additional" | "adjustment" | "refund";
   amountMinor: number;
   currency: "BOB" | "USD";
-  paymentMethod: "qr" | "cash" | "takenos" | "qpos" | "binance" | "transfer" | "sepa" | "airbnb";
+  paymentMethod: PaymentMethod;
   receivedBy: "deysi" | "milton" | null;
   occurredAt: string;
   note?: string | null;

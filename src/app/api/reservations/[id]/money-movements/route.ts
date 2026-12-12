@@ -9,6 +9,7 @@ import {
   isFinancialPerson,
   isMethodCurrencyValid,
   isPaymentMethod,
+  VRBO_PAYOUT_RECEIVER,
 } from "@/lib/finance";
 
 const MOVEMENT_TYPES = ["lodging", "additional"] as const;
@@ -52,7 +53,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const type = body.type;
   const currency = body.currency;
   const paymentMethod = body.paymentMethod;
-  const receivedBy = body.receivedBy;
+  const vrboReservation = reservation.platform.trim().toLowerCase() === "vrbo";
+  const receivedBy = vrboReservation ? VRBO_PAYOUT_RECEIVER : body.receivedBy;
   const note = typeof body.note === "string" ? body.note.trim() : "";
   const occurredAt = body.occurredAt ? new Date(body.occurredAt) : new Date();
   if (
@@ -63,6 +65,9 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     (type === "additional" && !note)
   ) {
     return NextResponse.json({ error: "Invalid money movement" }, { status: 400 });
+  }
+  if ((vrboReservation && currency !== "USD") || (paymentMethod === "vrbo" && !vrboReservation)) {
+    return NextResponse.json({ error: "Los cobros de Vrbo solo se registran en USD y para reservas de Vrbo." }, { status: 400 });
   }
   if (paymentMethod === "airbnb" && (reservation.platform !== "airbnb" || currency !== "USD" || type !== "lodging")) {
     return NextResponse.json({ error: "Airbnb receipts must be lodging payments for an Airbnb reservation and use USD" }, { status: 400 });
