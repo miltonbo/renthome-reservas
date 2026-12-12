@@ -43,6 +43,7 @@ export function DamageReportsPanel({ administrator, visible = true, onOpen, onAc
   const [editing, setEditing] = useState<DamageReportItem | "new" | null>(null);
   const [remove, setRemove] = useState<DamageReportItem | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [criticalDismissed, setCriticalDismissed] = useState(false);
   const requestVersion = useRef(0);
   const deleteConfirmation = useRef<HTMLDivElement>(null);
 
@@ -130,7 +131,8 @@ export function DamageReportsPanel({ administrator, visible = true, onOpen, onAc
         </div>}
       </article>)}
     </section>}
-    {critical && <CriticalReport key={critical.id} report={critical} onSaved={refresh} />}
+    {critical && !criticalDismissed && <CriticalReport key={critical.id} report={critical}
+      onSaved={refresh} onDismiss={() => setCriticalDismissed(true)} />}
   </>;
 }
 
@@ -274,7 +276,9 @@ function ResolutionForm({ report, onSaved }: { report: DamageReportItem; onSaved
   </form>;
 }
 
-function CriticalReport({ report, onSaved }: { report: DamageReportItem; onSaved: () => Promise<void> }) {
+function CriticalReport({ report, onSaved, onDismiss }: {
+  report: DamageReportItem; onSaved: () => Promise<void>; onDismiss: () => void;
+}) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current;
@@ -293,12 +297,17 @@ function CriticalReport({ report, onSaved }: { report: DamageReportItem; onSaved
   return <dialog ref={ref} aria-labelledby="critical-damage-title"
     className="m-0 h-dvh max-h-none w-screen max-w-none overflow-y-auto bg-[var(--bg)] p-4 text-[var(--ink)] backdrop:bg-black/70 sm:p-10">
     <div className="mx-auto max-w-xl space-y-4 rounded-xl border border-red-400 bg-[var(--bg-2)] p-5">
-      <ShieldAlert className="text-red-600" aria-hidden size={28} />
+      <div className="flex items-center justify-between gap-3">
+        <ShieldAlert className="shrink-0 text-red-600" aria-hidden size={28} />
+        <button type="button" className={secondary + " min-h-11 gap-2"} onClick={onDismiss}>
+          <X size={16} aria-hidden /> Cerrar aviso
+        </button>
+      </div>
       <h2 id="critical-damage-title" className="text-xl font-semibold">Reporte de daños pendiente por 7 días o más</h2>
       <p className="font-semibold">{report.property.name} · {dateLabel(report.incidentDate)}</p>
       <p className="whitespace-pre-wrap break-words text-[15px] leading-5">{report.description}</p>
       <Evidence report={report} />
-      <p className="text-sm text-[var(--ink-3)]">Completa el pago y la reparación para cerrar el reporte y volver al panel.</p>
+      <p className="text-sm text-[var(--ink-3)]">Para resolver el reporte, registra el estado del pago y de la reparación.</p>
       <ResolutionForm key={report.updatedAt} report={report} onSaved={onSaved} />
     </div>
   </dialog>;
