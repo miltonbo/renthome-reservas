@@ -124,6 +124,7 @@ export interface Property {
   monthlyRentMinor?: number;
   monthlyServicesMinor?: number;
   monthlyMaintenanceMinor?: number;
+  monthlyCostsStartMonth?: string | null;
   feedToken: string | null; // optional token gating the public iCal feed
   createdAt: string;
   reservations: Reservation[];

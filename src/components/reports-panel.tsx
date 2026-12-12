@@ -930,7 +930,8 @@ export function ReportsPanel({ property, properties }: ReportsPanelProps) {
       incomeByProperty.set(reservation.propertyId, totals);
     }
     return properties
-      .filter((item) => (item.monthlyRentMinor || 0) + (item.monthlyServicesMinor || 0) + (item.monthlyMaintenanceMinor || 0) > 0)
+      .filter((item) => (!item.monthlyCostsStartMonth || profitabilityMonth >= item.monthlyCostsStartMonth)
+        && (item.monthlyRentMinor || 0) + (item.monthlyServicesMinor || 0) + (item.monthlyMaintenanceMinor || 0) > 0)
       .map((item) => {
         const income = incomeByProperty.get(item.id) || { BOB: 0, USD: 0 };
         const grossBOB = income.BOB + income.USD * validRate;
@@ -952,7 +953,7 @@ export function ReportsPanel({ property, properties }: ReportsPanelProps) {
         };
       })
       .sort((a, b) => a.property.name.localeCompare(b.property.name, "es"));
-  }, [currentMonthFinancial, officialRate, profitExchangeRate, properties]);
+  }, [currentMonthFinancial, officialRate, profitExchangeRate, profitabilityMonth, properties]);
 
   const allStays: NormalizedStay[] = useMemo(() => {
     const out: NormalizedStay[] = [];

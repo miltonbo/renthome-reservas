@@ -378,6 +378,7 @@ CREATE TABLE IF NOT EXISTS "SyncLog" (
     `ALTER TABLE "Property" ADD COLUMN "monthlyRentMinor" INTEGER NOT NULL DEFAULT 0`,
     `ALTER TABLE "Property" ADD COLUMN "monthlyServicesMinor" INTEGER NOT NULL DEFAULT 0`,
     `ALTER TABLE "Property" ADD COLUMN "monthlyMaintenanceMinor" INTEGER NOT NULL DEFAULT 0`,
+    `ALTER TABLE "Property" ADD COLUMN "monthlyCostsStartMonth" TEXT`,
     `ALTER TABLE "Reservation" ADD COLUMN "bookingOriginalPropertyId" INTEGER REFERENCES "Property"("id") ON DELETE SET NULL`,
     `CREATE INDEX IF NOT EXISTS "Reservation_bookingOriginalPropertyId_idx" ON "Reservation"("bookingOriginalPropertyId")`,
     // RT-25.12 — per-guest free-text notes. Empty default so existing
@@ -642,6 +643,23 @@ CREATE INDEX IF NOT EXISTS "Feedback_userId_idx" ON "Feedback"("userId");
       maintenance * 100,
       ...aliases.map((alias) => alias.toLowerCase()),
     );
+  }
+
+  const ownerUserId = Number(process.env.RENTHOME_OWNER_ID);
+  if (Number.isSafeInteger(ownerUserId) && ownerUserId > 0) {
+    await prisma.property.updateMany({
+      where: {
+        userId: ownerUserId,
+        name: { in: ["Sky Tower 1003", "Sky Tower 1103", "Sky Tower 1106", "Sky Tower 1206"] },
+        monthlyCostsStartMonth: null,
+      },
+      data: {
+        monthlyRentMinor: 375_000,
+        monthlyServicesMinor: 65_000,
+        monthlyMaintenanceMinor: 25_000,
+        monthlyCostsStartMonth: "2026-12",
+      },
+    });
   }
 
   // Backfill the durable linked-event metadata introduced above. Older rows
@@ -2079,7 +2097,6 @@ CREATE INDEX IF NOT EXISTS "ChannelPerformanceMetric_channel_metric_periodEnd_id
     await prisma.$executeRawUnsafe('ALTER TABLE "Cleaner" ADD COLUMN "normalizedName" TEXT');
   }
   await prisma.$executeRawUnsafe('CREATE UNIQUE INDEX IF NOT EXISTS "Cleaner_ownerUserId_normalizedName_key" ON "Cleaner"("ownerUserId", "normalizedName")');
-  const ownerUserId = Number(process.env.RENTHOME_OWNER_ID);
   if (Number.isSafeInteger(ownerUserId) && ownerUserId > 0 &&
     await prisma.user.findUnique({ where: { id: ownerUserId }, select: { id: true } })) {
     const profiles = await prisma.cleaner.findMany({ where: { ownerUserId }, orderBy: { id: "asc" } });
