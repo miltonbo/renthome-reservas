@@ -23,6 +23,13 @@ function quote(nights: number, priceMinor: number, policy = direct, reasons = ""
 }
 
 describe("calendar stay quotes", () => {
+  it("enforces both Sky Tower direct ranges, including long stays", () => {
+    const tower = { ...direct, floorBobMinor: 33_000, monthlyFloorBobMinor: null, skyTowerDirect: true };
+    expect(quote(1, 30_000, tower, "hueco de una noche").totalMinor).toBe(45_000);
+    expect(quote(1, 55_000, tower).totalMinor).toBe(60_000);
+    expect(quote(2, 65_000, tower).totalMinor).toBe(100_000);
+    expect(quote(28, 30_000, tower).totalMinor).toBe(924_000);
+  });
   it.each([
     [6, 159_000, 0],
     [7, 174_370, 11_130],

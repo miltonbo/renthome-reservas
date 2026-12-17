@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { getOfficialExchangeRate } from "@/lib/bcb-exchange-rate";
 import { boliviaDateString } from "@/lib/messaging-availability";
 import { getPricingStrategyConfig } from "@/lib/pricing-strategy-store";
-import { nightlyFloorBobMinor, rentHomeMonthlyFloorBobMinor, type StayQuoteConfig } from "@/lib/pricing-stay-quote";
+import { isSkyTowerDirect, nightlyFloorBobMinor, rentHomeMonthlyFloorBobMinor, type StayQuoteConfig } from "@/lib/pricing-stay-quote";
 
 export async function getStayQuoteConfig(propertyIds: number[], rentHomeOwnerId: number | null, channels = ["direct", "airbnb", "booking"]): Promise<StayQuoteConfig> {
   const [policies, promotions, exchange, strategy] = await Promise.all([
@@ -28,6 +28,7 @@ export async function getStayQuoteConfig(propertyIds: number[], rentHomeOwnerId:
         floorBobMinor: nightlyFloorBobMinor(policy, exchange.bobPerUsd, isRentHome),
         monthlyFloorBobMinor: isRentHome ? rentHomeMonthlyFloorBobMinor(policy.property.name) : null,
         isRentHome,
+        skyTowerDirect: isSkyTowerDirect(policy.property.name, policy.channel, isRentHome),
         promotions: promotions.filter((promotion) => promotion.propertyId === policy.propertyId && promotion.channel === policy.channel),
       };
     }),

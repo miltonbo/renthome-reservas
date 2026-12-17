@@ -337,6 +337,7 @@ export function MasterCalendar({
     : null;
   const quoteRange = quoteSelection ? selectedRange(quoteSelection) : null;
   const quoteNights = quoteRange ? dayDiff(quoteRange.end, quoteRange.start) + 1 : 0;
+  const isTowerQuote = quoteConfig?.policies.some((policy) => policy.propertyId === selectedProperty?.id && policy.skyTowerDirect);
   const quoteRows = useMemo(() => {
     if (!quoteSelection || !quoteRange) return [];
     return Array.from({ length: quoteNights }, (_, index) => {
@@ -812,7 +813,9 @@ export function MasterCalendar({
           )}
           {quoteNights === 1 && (
             <p className="mt-2 rounded-lg bg-amber-500/10 px-2.5 py-2 text-[10px] text-amber-800 dark:text-amber-200">
-              <strong>Cotización de una noche:</strong> úsala solamente si esta fecha quedó libre entre dos reservas, o si es hoy y mañana ingresa otro huésped. En esos casos el precio mínimo ya suma Bs 50 para cubrir la limpieza adicional.
+              <strong>Cotización de una noche:</strong> úsala solamente si esta fecha quedó libre entre dos reservas, o si es hoy y mañana ingresa otro huésped. {isTowerQuote
+                ? "En Sky Tower la tarifa de una noche va de Bs 450 a Bs 600."
+                : "En esos casos el precio mínimo ya suma Bs 50 para cubrir la limpieza adicional."}
             </p>
           )}
 

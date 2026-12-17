@@ -5,7 +5,7 @@ import { listAccessiblePropertyIds } from "@/lib/ownership";
 import { generateShadowPrices } from "@/lib/pricing-shadow";
 import { refreshPricingHistoricalCalibration } from "@/lib/pricing-history-calibration";
 import { rentHomeOwner } from "@/lib/renthome";
-import { calendarDirectNightlyPrice } from "@/lib/pricing-stay-quote";
+import { calendarDirectNightlyPrice, skyTowerDirectNightlyPrice } from "@/lib/pricing-stay-quote";
 import { getStayQuoteConfig } from "@/lib/pricing-stay-quote-config";
 
 function boundedDays(value: unknown, fallback: number): number {
@@ -31,11 +31,13 @@ export async function GET(request: NextRequest) {
   if (!rows.length) return NextResponse.json({ prices: rows });
   const ids = [...new Set(rows.map((row) => row.propertyId))];
   const quoteConfig = await getStayQuoteConfig(ids, rentHomeOwner());
-  const directFloors = new Map(quoteConfig.policies.filter(({ channel }) => channel === "direct").map((policy) => [policy.propertyId, policy.floorBobMinor]));
+  const directPolicies = new Map(quoteConfig.policies.filter(({ channel }) => channel === "direct").map((policy) => [policy.propertyId, policy]));
   return NextResponse.json({
     prices: rows.map((row) => {
-      const floor = directFloors.get(row.propertyId);
-      if (floor == null || row.directBobMinor == null) return row;
+      const policy = directPolicies.get(row.propertyId);
+      if (!policy || row.directBobMinor == null) return row;
+      if (policy.skyTowerDirect) return { ...row, directBobMinor: skyTowerDirectNightlyPrice(row.directBobMinor, false) };
+      const floor = policy.floorBobMinor;
       return {
         ...row,
         directBobMinor: calendarDirectNightlyPrice(row.directBobMinor, row.reasonSummary, floor, quoteConfig.gapPremiumBobMinor),
