@@ -4,6 +4,20 @@ import { calculateShadowPrice, combinedPromotionBps, pricingRunSlot } from "./pr
 const band = { floorMinor: 24_000, targetMinor: 30_000 };
 
 describe("phase 2 shadow pricing", () => {
+  it("gates the sharper RentHome markdown by time, availability and observed pickup", () => {
+    const input = {
+      band, today: "2026-12-07", availableRatio: 0.9, peerAvailableRatio: 0.8, recentBookingRatio: 0,
+      eventImpactBps: 0, commissionBps: 0, requestedPromotionBps: 0, occupied: false, localHour: 17,
+      demandGatedLeadTime: true,
+    };
+    const adjustment = (date: string, extras = {}) => calculateShadowPrice({ ...input, ...extras, date }).adjustmentBps;
+    expect(adjustment("2026-12-07")).toBe(-2_000);
+    expect(adjustment("2026-12-08")).toBe(-1_000);
+    expect(adjustment("2026-12-09")).toBe(-500);
+    expect(adjustment("2026-12-13")).toBeGreaterThanOrEqual(0);
+    expect(adjustment("2026-12-07", { peerAvailableRatio: 0.2 })).toBeGreaterThanOrEqual(0);
+    expect(adjustment("2026-12-07", { recentBookingRatio: 0.4 })).toBeGreaterThanOrEqual(-500);
+  });
   it("reduces a soft Monday with broad availability but never crosses the floor", () => {
     const result = calculateShadowPrice({
       band,

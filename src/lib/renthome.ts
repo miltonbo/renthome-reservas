@@ -6,8 +6,7 @@ import type { RentHomeDetails } from "@/lib/renthome-listing-details";
 import { calculateCalendarStayQuote } from "@/lib/pricing-stay-quote";
 import { getStayQuoteConfig } from "@/lib/pricing-stay-quote-config";
 import { rentHomeBuilding } from "@/lib/renthome-buildings";
-import { reservationNights } from "@/lib/reservation-dates";
-import type { RentHomeAvailabilityCalendar } from "@/lib/renthome-availability-calendar";
+import { rentHomeCanCheckIn, rentHomeCanOfferSingleNight, rentHomeMinimumNights, rentHomeSingleNightWindow, type RentHomeAvailabilityCalendar } from "@/lib/renthome-availability-calendar";
 
 export function rentHomeOwner() {
   const id = Number(process.env.RENTHOME_OWNER_ID);
@@ -28,23 +27,67 @@ export function rentHomeDates(input: { checkIn?: unknown; checkOut?: unknown; gu
   let query;
   try { query = parseAvailabilityQuery(new URLSearchParams({ checkIn, checkOut, guests })); }
   catch { throw new Error("Selecciona una estadía válida a partir de hoy."); }
-  if (query.nights < 2) throw new Error("La reserva mínima es de dos noches.");
+  const minimum = rentHomeMinimumNights(checkIn, checkOut, 2, rentHomeSingleNightWindow(checkIn, boliviaDateString()));
+  if (query.nights < minimum) throw new Error(minimum === 3
+    ? "Las estadías que incluyen Navidad o Año Nuevo requieren al menos 3 noches."
+    : "Una noche solo se puede solicitar para hoy y está sujeta a disponibilidad.");
   return query;
 }
 
 const availabilityFields = {
   id: true, name: true, minNights: true, bookingWindow: true, checkInTime: true, checkOutTime: true, cleaningEnabled: true, isPaused: true,
+  pricingProfile: { select: { building: true } },
   reservations: { where: { status: "confirmed" }, select: { checkIn: true, checkOut: true } },
   calendarEvents: { where: { platform: { not: "booking" } }, select: { startDate: true, endDate: true, summary: true } },
   calendarLinks: { select: { bufferBefore: true, bufferAfter: true, lastFetchedAt: true, lastError: true } },
   dateOverrides: { select: { date: true, type: true } },
 } satisfies Prisma.PropertySelect;
 
+export async function rentHomeSingleNightIds(db: Prisma.TransactionClient, owner: number, date: string, today: string) {
+  if (!rentHomeSingleNightWindow(date, today)) return new Set<number>();
+  const event = await db.marketEvent.findFirst({
+    where: { city: "Santa Cruz de la Sierra", startsOn: { lte: date }, endsOn: { gte: date }, status: "confirmed", impactBps: { gt: 0 } },
+    select: { id: true },
+  });
+  if (event) return new Set<number>();
+  const listings = await db.rentHomeListing.findMany({ where: { published: true }, select: { propertyId: true } });
+  const propertyIds = listings.map(({ propertyId }) => propertyId);
+  const [properties, policies, prices] = await Promise.all([
+    db.property.findMany({ where: { id: { in: propertyIds }, userId: owner, financialModel: { not: "parking" }, isPaused: false }, select: availabilityFields }),
+    db.pricingPolicy.findMany({ where: { propertyId: { in: propertyIds }, channel: "direct", isActive: true }, select: { propertyId: true } }),
+    db.dailyPrice.findMany({ where: { propertyId: { in: propertyIds }, date, directBobMinor: { gt: 0 } }, select: { propertyId: true } }),
+  ]);
+  const priced = new Set(prices.map(({ propertyId }) => propertyId));
+  const hasPolicy = new Set(policies.map(({ propertyId }) => propertyId));
+  const inventory = properties.filter((p) => priced.has(p.id) && hasPolicy.has(p.id) && date < addDateDays(today, p.bookingWindow))
+    .map((p) => ({
+      ...p,
+      building: /^(?:sky\s+)?eclipse(?:\s|$)/i.test(p.name.trim())
+        ? "Sky Eclipse"
+        : rentHomeBuilding(p.name, p.pricingProfile?.building),
+      open: unblockedPropertyNights(p, [date]).length > 0,
+    }));
+  return new Set(inventory.filter((p) => {
+    if (!p.open) return false;
+    const peers = inventory.filter((peer) => peer.building === p.building);
+    const free = peers.filter((peer) => peer.open && peer.minNights <= 2).length;
+    return rentHomeCanOfferSingleNight(p.building, p.minNights, free, peers.length);
+  }).map(({ id }) => id));
+}
+
+function allowsRentHomeStay(property: Parameters<typeof evaluatePropertyAvailability>[0], query: ReturnType<typeof rentHomeDates>, singles: Set<number>, now: Date) {
+  const minNights = rentHomeMinimumNights(query.checkIn, query.checkOut, property.minNights, singles.has(property.id));
+  return evaluatePropertyAvailability({ ...property, minNights }, query, now).dateStatus === "available";
+}
+
 export async function rentHomeAvailability(db: Prisma.TransactionClient, propertyId: number, query: ReturnType<typeof rentHomeDates>) {
   const owner = rentHomeOwner();
   if (!owner) return false;
   const property = await db.property.findFirst({ where: { id: propertyId, userId: owner, financialModel: { not: "parking" } }, select: availabilityFields });
-  return !!property && evaluatePropertyAvailability(property, query).dateStatus === "available";
+  if (!property) return false;
+  const now = new Date();
+  const singles = query.nights === 1 ? await rentHomeSingleNightIds(db, owner, query.checkIn, boliviaDateString(now)) : new Set<number>();
+  return allowsRentHomeStay(property, query, singles, now);
 }
 
 export async function rentHomeAvailabilityCalendar(propertyId: number): Promise<RentHomeAvailabilityCalendar | null> {
@@ -64,6 +107,7 @@ export async function rentHomeAvailabilityCalendar(propertyId: number): Promise<
     orderBy: { date: "asc" },
   });
   const minNights = Math.max(2, property.minNights);
+  const singleNightDates = (await rentHomeSingleNightIds(prisma, owner, today, today)).has(propertyId) ? [today] : [];
   const ranges: RentHomeAvailabilityCalendar["ranges"] = [];
   for (const date of unblockedPropertyNights(property, prices.map(({ date }) => date))) {
     const end = addDateDays(date, 1);
@@ -71,9 +115,10 @@ export async function rentHomeAvailabilityCalendar(propertyId: number): Promise<
     if (previous?.end === date) previous.end = end;
     else ranges.push({ start: date, end });
   }
-  return { minNights, maxNights: MAX_STAY_NIGHTS, ranges: minNights <= MAX_STAY_NIGHTS
-    ? ranges.filter(({ start, end }) => reservationNights(start, end) >= minNights)
-    : [] };
+  const calendar = { minNights, maxNights: MAX_STAY_NIGHTS, ranges, singleNightDates };
+  return { ...calendar, ranges: ranges.filter(({ start }) =>
+    rentHomeCanCheckIn(calendar, start) || singleNightDates.some((date) => date >= start && rentHomeCanCheckIn(calendar, date)),
+  ) };
 }
 
 export async function rentHomeCatalog(query?: ReturnType<typeof rentHomeDates>, includeSmaller = false) {
@@ -98,7 +143,8 @@ export async function rentHomeCatalog(query?: ReturnType<typeof rentHomeDates>, 
     select: availabilityFields,
   });
   const now = new Date();
-  const availableIds = new Set(availability.filter((property) => evaluatePropertyAvailability(property, query, now).dateStatus === "available").map(({ id }) => id));
+  const singles = query.nights === 1 ? await rentHomeSingleNightIds(prisma, owner, query.checkIn, boliviaDateString(now)) : new Set<number>();
+  const availableIds = new Set(availability.filter((property) => allowsRentHomeStay(property, query, singles, now)).map(({ id }) => id));
   if (!availableIds.size) return [];
 
   const propertyIds = [...availableIds];
@@ -126,7 +172,9 @@ export async function rentHomeCatalog(query?: ReturnType<typeof rentHomeDates>, 
       if (!row?.directBobMinor || row.directBobMinor < 1) return [];
       nightly.push({ date, priceMinor: row.directBobMinor, reasons: row.reasonSummary });
     }
-    const { totalMinor, savingsMinor } = calculateCalendarStayQuote(nightly, policies.get(property.id), quoteConfig);
+    const { totalMinor, savingsMinor } = calculateCalendarStayQuote(nightly, policies.get(property.id), quoteConfig, {
+      premiumSingleNight: query.nights === 1,
+    });
     return [{ ...property, totalMinor, savingsMinor }];
   });
 }

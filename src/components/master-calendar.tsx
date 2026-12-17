@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Car } from "lucide-react";
 import { calculateCalendarStayQuote, type StayQuoteConfig } from "@/lib/pricing-stay-quote";
+import { rentHomeMinimumNights, rentHomeSingleNightWindow } from "@/lib/renthome-availability-calendar";
 
 export interface MasterCalendarStay {
   start: Date;
@@ -338,6 +339,12 @@ export function MasterCalendar({
   const quoteRange = quoteSelection ? selectedRange(quoteSelection) : null;
   const quoteNights = quoteRange ? dayDiff(quoteRange.end, quoteRange.start) + 1 : 0;
   const isTowerQuote = quoteConfig?.policies.some((policy) => policy.propertyId === selectedProperty?.id && policy.skyTowerDirect);
+  const isRentHomeQuote = quoteConfig?.policies.some((policy) => policy.propertyId === selectedProperty?.id && policy.channel === "direct" && policy.isRentHome);
+  const hasHolidayMinimum = Boolean(isRentHomeQuote && quoteRange && quoteNights < 3 &&
+    rentHomeMinimumNights(localDateKey(quoteRange.start), localDateKey(addDays(quoteRange.end, 1))) >= 3);
+  const isEclipseQuote = Boolean(isRentHomeQuote && /^(?:sky\s+)?eclipse(?:\s|$)/i.test(selectedProperty?.name.trim() ?? ""));
+  const singleNightUnavailable = Boolean(isRentHomeQuote && quoteRange && quoteNights === 1 &&
+    (isEclipseQuote || !rentHomeSingleNightWindow(localDateKey(quoteRange.start), quoteConfig?.today ?? "")));
   const quoteRows = useMemo(() => {
     if (!quoteSelection || !quoteRange) return [];
     return Array.from({ length: quoteNights }, (_, index) => {
@@ -351,11 +358,12 @@ export function MasterCalendar({
     const calculate = (channel: string, field: "directBobMinor" | "airbnbUsdMinor" | "bookingUsdMinor") => {
       if (!complete || availableRows.some((row) => row[field] == null)) return null;
       const policy = quoteConfig?.policies.find((p) => p.propertyId === availableRows[0].propertyId && p.channel === channel);
-      if (!policy && channel !== "direct") return null;
+      if ((!policy && channel !== "direct") || (channel === "direct" && (singleNightUnavailable || hasHolidayMinimum))) return null;
       return calculateCalendarStayQuote(
         availableRows.map((row) => ({ date: row.date, priceMinor: row[field]!, reasons: row.reasonSummary })),
         policy,
         quoteConfig,
+        { premiumSingleNight: availableRows.length === 1 && !!policy?.isRentHome },
       );
     };
     const direct = calculate("direct", "directBobMinor");
@@ -376,7 +384,7 @@ export function MasterCalendar({
       needsReview: availableRows.some((row) => row.status === "needs_review"),
       missingNights: quoteRows.length - availableRows.length,
     };
-  }, [quoteRows, quoteConfig]);
+  }, [quoteRows, quoteConfig, singleNightUnavailable, hasHolidayMinimum]);
 
   const monthFormatter = new Intl.DateTimeFormat("es-BO", { month: "short", year: "numeric" });
   const lastVisibleDay = addDays(windowEnd, -1);
@@ -811,11 +819,19 @@ export function MasterCalendar({
               En algún canal, estas fechas ya alcanzan el mínimo protegido y el descuento por duración no reduce el total.
             </p>
           )}
-          {quoteNights === 1 && (
+          {hasHolidayMinimum ? (
             <p className="mt-2 rounded-lg bg-amber-500/10 px-2.5 py-2 text-[10px] text-amber-800 dark:text-amber-200">
-              <strong>Cotización de una noche:</strong> úsala solamente si esta fecha quedó libre entre dos reservas, o si es hoy y mañana ingresa otro huésped. {isTowerQuote
-                ? "En Sky Tower la tarifa de una noche va de Bs 450 a Bs 600."
-                : "En esos casos el precio mínimo ya suma Bs 50 para cubrir la limpieza adicional."}
+              Las reservas directas que incluyen Navidad o Año Nuevo requieren al menos 3 noches.
+            </p>
+          ) : quoteNights === 1 && (
+            <p className="mt-2 rounded-lg bg-amber-500/10 px-2.5 py-2 text-[10px] text-amber-800 dark:text-amber-200">
+              <strong>Cotización de una noche:</strong> {isEclipseQuote
+                ? "Sky Eclipse requiere al menos 2 noches."
+                : isRentHomeQuote
+                ? "En directa puede ofrecerse solo para hoy si hay suficientes unidades comparables libres."
+                : "Confirma que la fecha esté habilitada para una noche."} {isTowerQuote
+                ? "Sky Tower tiene una tarifa de Bs 450 a Bs 600."
+                : !singleNightUnavailable && "La tarifa de una noche incluye el recargo aplicable."}
             </p>
           )}
 

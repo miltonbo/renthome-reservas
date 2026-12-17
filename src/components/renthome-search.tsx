@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { CalendarDays, ChevronLeft, ChevronRight, Minus, Plus, Search, Users } from "lucide-react";
 import { reservationNights } from "@/lib/reservation-dates";
-import { rentHomeCanCheckIn, rentHomeCanCheckOut, type RentHomeAvailabilityCalendar } from "@/lib/renthome-availability-calendar";
+import { rentHomeCanCheckIn, rentHomeCanCheckOut, rentHomeMinimumNights, rentHomeSingleNightWindow, type RentHomeAvailabilityCalendar } from "@/lib/renthome-availability-calendar";
 
 export type RentHomeDates = { checkIn: string; checkOut: string; guests: string };
 const dateForMonth = (month: string, offset: number) => {
@@ -38,7 +38,11 @@ export function RentHomeSearch({ dates, today, loading, compact, hasQuote, prope
   const nights = reservationNights(dates.checkIn, dates.checkOut);
   const propertyAvailability = availability?.propertyId === propertyId ? availability : undefined;
   const calendar = propertyAvailability?.calendar;
-  const minNights = calendar?.minNights ?? 2;
+  const minimumFor = (checkOut: string) => rentHomeMinimumNights(
+    dates.checkIn, checkOut, calendar?.minNights,
+    calendar ? calendar.singleNightDates?.includes(dates.checkIn) : !propertyId && rentHomeSingleNightWindow(dates.checkIn, today),
+  );
+  const minNights = minimumFor(dates.checkOut);
   const lastMonth = (calendar?.ranges.at(-1)?.end ?? today).slice(0, 7);
 
   useEffect(() => {
@@ -79,8 +83,9 @@ export function RentHomeSearch({ dates, today, loading, compact, hasQuote, prope
 
   function selectDate(day: string) {
     if (pickingEnd && day > dates.checkIn) {
-      if (reservationNights(dates.checkIn, day) < minNights) {
-        setFeedback(`Selecciona una salida al menos ${minNights} noches después del ingreso.`);
+      const required = minimumFor(day);
+      if (reservationNights(dates.checkIn, day) < required) {
+        setFeedback(`Esta estadía requiere al menos ${required} ${required === 1 ? "noche" : "noches"}.`);
         return;
       }
       onChange({ ...dates, checkOut: day });
@@ -147,7 +152,9 @@ export function RentHomeSearch({ dates, today, loading, compact, hasQuote, prope
       </button>
       {!hasQuote && <button disabled={loading} className={`inline-flex min-h-12 items-center justify-center gap-2 rounded-lg bg-[var(--rh-brand)] px-5 py-3 font-extrabold text-white hover:bg-[var(--rh-deep)] disabled:opacity-60 ${compact ? "" : "col-span-2 sm:col-span-1 sm:px-7"}`}><Search size={18} aria-hidden /> {compact ? "Consultar disponibilidad" : "Buscar alojamiento"}</button>}
     </div>
-    {!hasQuote && <p className="mt-2 text-sm text-[var(--rh-muted)]">{nights >= minNights ? `${nights} noches seleccionadas` : `Estadía mínima de ${minNights} noches.`}</p>}
+    {!hasQuote && <p className="mt-2 text-sm text-[var(--rh-muted)]">{nights >= minNights
+      ? `${nights} ${nights === 1 ? "noche seleccionada" : "noches seleccionadas"}`
+      : minNights === 1 ? "Una noche sujeta a disponibilidad." : `Estadía mínima de ${minNights} noches.`}</p>}
     {open === "dates" && <div id={dateId} className={`z-30 mt-2 w-full rounded-2xl border border-[var(--rh-line)] bg-white p-3 shadow-xl sm:p-4 ${compact ? "relative" : "absolute left-0 top-[3.65rem] max-w-[620px]"}`}>
       <div className="mb-3 flex items-center justify-between gap-2">
         <button type="button" className={round} aria-label="Mes anterior" disabled={month <= today.slice(0, 7)} onClick={() => setMonth(dateForMonth(month, -1))}><ChevronLeft size={18} aria-hidden /></button>

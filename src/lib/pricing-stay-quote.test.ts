@@ -23,6 +23,13 @@ function quote(nights: number, priceMinor: number, policy = direct, reasons = ""
 }
 
 describe("calendar stay quotes", () => {
+  it("adds the direct single-night premium once and keeps the Sky Tower bounds", () => {
+    const config = { policies: [direct], today: "2026-11-27", bobPerUsd: 11.75, gapPremiumBobMinor: 5_000 };
+    const row = { date: "2026-11-29", priceMinor: 29_000, reasons: "" };
+    expect(calculateCalendarStayQuote([row], direct, config, { premiumSingleNight: true }).totalMinor).toBe(34_000);
+    expect(calculateCalendarStayQuote([{ ...row, priceMinor: 31_500, reasons: "hueco de una noche" }], direct, config, { premiumSingleNight: true }).totalMinor).toBe(31_500);
+    expect(calculateCalendarStayQuote([row], { ...direct, skyTowerDirect: true }, config, { premiumSingleNight: true }).totalMinor).toBe(45_000);
+  });
   it("enforces both Sky Tower direct ranges, including long stays", () => {
     const tower = { ...direct, floorBobMinor: 33_000, monthlyFloorBobMinor: null, skyTowerDirect: true };
     expect(quote(1, 30_000, tower, "hueco de una noche").totalMinor).toBe(45_000);

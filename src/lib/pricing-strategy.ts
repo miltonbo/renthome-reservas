@@ -121,6 +121,7 @@ function buildingFromName(name: string): string {
   if (value.includes("eclipse")) return "Sky Eclipse";
   if (value.includes("luxia")) return "Sky Luxia";
   if (value.includes("moon")) return "Sky Moon";
+  if (value.includes("sky tower")) return "Sky Tower";
   if (value.includes("elite") || /^sky\s+\d/.test(value)) return "Sky Elite";
   if (value.includes("stanza")) return "Stanza";
   if (value.includes("uptown")) return "Uptown Nuu";

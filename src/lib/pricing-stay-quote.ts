@@ -80,6 +80,7 @@ export function calculateCalendarStayQuote(
   nightly: ReadonlyArray<{ date: string; priceMinor: number; reasons: string }>,
   policy?: QuotePolicy,
   config?: StayQuoteConfig | null,
+  options?: { premiumSingleNight?: boolean },
 ) {
   if (!policy || !config) {
     return { totalMinor: nightly.reduce((total, row) => total + row.priceMinor, 0), floorBobMinor: null, savingsMinor: 0, durationLimited: false };
@@ -87,6 +88,7 @@ export function calculateCalendarStayQuote(
   return calculateStayQuote({
     ...config,
     policy,
+    premiumSingleNight: options?.premiumSingleNight,
     nightly: policy.channel === "direct" && !policy.skyTowerDirect ? nightly.map((row) => ({
       ...row,
       priceMinor: calendarDirectNightlyPrice(row.priceMinor, row.reasons, policy.floorBobMinor, config.gapPremiumBobMinor),
@@ -110,10 +112,13 @@ export function calculateStayQuote(input: {
   today: string;
   bobPerUsd: number;
   gapPremiumBobMinor: number;
+  premiumSingleNight?: boolean;
 }) {
   const { policy, nightly, today, bobPerUsd, gapPremiumBobMinor } = input;
   const nights = nightly.length;
   const isDirect = policy.channel === "direct";
+  const elevatedSingle = isDirect && nights === 1 && input.premiumSingleNight === true;
+  const hasGapRate = nights === 1 && nightly[0].reasons.includes("hueco de una noche");
   const festive = nightly.some(({ reasons }) => /demanda festiva|feriado o evento/.test(reasons));
   const normalFloor = policy.floorBobMinor * nights;
   const monthlyFloor = policy.monthlyFloorBobMinor;
@@ -123,7 +128,7 @@ export function calculateStayQuote(input: {
   let floorBobMinor = normalFloor;
   if (policy.skyTowerDirect) {
     floorBobMinor = nights === 1 ? SKY_TOWER_DIRECT.single.min : SKY_TOWER_DIRECT.standard.min * nights;
-  } else if (nights === 1 && nightly[0].reasons.includes("hueco de una noche")) {
+  } else if (hasGapRate || elevatedSingle) {
     floorBobMinor += gapPremiumBobMinor;
   } else if (monthlyFloor != null && nights >= 28) {
     const floor = Math.ceil(monthlyFloor * Math.max(nights - 2, 28) / 28);
@@ -149,7 +154,8 @@ export function calculateStayQuote(input: {
   const commission = Math.max(0, Math.min(BASIS_POINTS - 1, policy.commissionBps));
   const floorInCurrency = isDirect ? floorBobMinor : Math.ceil(floorBobMinor / bobPerUsd);
   const gross = nightly.reduce((sum, row) =>
-    sum + (policy.skyTowerDirect ? skyTowerDirectNightlyPrice(row.priceMinor, nights === 1) : row.priceMinor), 0);
+    sum + (policy.skyTowerDirect ? skyTowerDirectNightlyPrice(row.priceMinor, nights === 1)
+      : row.priceMinor + (elevatedSingle && !hasGapRate ? gapPremiumBobMinor : 0)), 0);
   const baseBps = isDirect ? 0 : combinedPromotionBps(ordinary, policy.channel);
   const baseline = discountedMinorWithFloor(gross, baseBps, 0);
   let requestedBps = combinedPromotionBps(isDirect ? applicable : [...ordinary, ...applicable], policy.channel);
@@ -160,6 +166,7 @@ export function calculateStayQuote(input: {
       : 0;
   }
   if (festive && isDirect) requestedBps = Math.min(requestedBps, 500);
+  if (elevatedSingle) requestedBps = 0;
   const weeklyMinimum = weeklyStay ? discountedMinorWithFloor(baseline, weeklyLimit, 0) : 0;
   const totalMinor = discountedMinorWithFloor(
     gross,

@@ -2,14 +2,14 @@ import { randomBytes } from "node:crypto";
 import { after, NextRequest, NextResponse } from "next/server";
 import { notifyRentHome, pushConfig } from "@/lib/renthome-push";
 import { prisma } from "@/lib/prisma";
-import { rentHomeCatalog, rentHomeDates } from "@/lib/renthome";
+import { rentHomeAvailability, rentHomeCatalog, rentHomeDates } from "@/lib/renthome";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { boliviaDateString } from "@/lib/messaging-availability";
 import { quoteRentHomeGroup, rentHomeGroups, rentHomeStayForGuests } from "@/lib/renthome-group";
 import { rentHomePublicMapLocation } from "@/lib/renthome-building-locations";
 
 class RequestConflict extends Error {
-  constructor(readonly code: "duplicate_request" | "active_request", message: string) {
+  constructor(readonly code: "duplicate_request" | "active_request" | "availability_changed", message: string) {
     super(message);
   }
 }
@@ -113,6 +113,13 @@ export async function POST(request: NextRequest) {
       });
       const pending = existing.filter((item) => item.state === "pending");
       const propertyIds = group ? group.units.map((unit) => unit.propertyId) : [propertyId];
+      if (query.nights === 1) {
+        for (const id of propertyIds) {
+          if (!(await rentHomeAvailability(db, id, query))) {
+            throw new RequestConflict("availability_changed", "La opción de una noche ya no está disponible. Vuelve a buscar para ver las fechas vigentes.");
+          }
+        }
+      }
       if (pending.some((item) => item.checkIn === query.checkIn && item.checkOut === query.checkOut &&
         (propertyIds.includes(item.requestedPropertyId) || item.units.some((unit) => propertyIds.includes(unit.propertyId))))) {
         throw new RequestConflict("duplicate_request", "Ya hay una solicitud pendiente con este WhatsApp para el mismo alojamiento y fechas.");

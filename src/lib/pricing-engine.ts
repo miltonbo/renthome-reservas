@@ -7,6 +7,8 @@ export interface ShadowPricingInput {
   today: string;
   availableRatio: number;
   peerAvailableRatio?: number | null;
+  recentBookingRatio?: number;
+  demandGatedLeadTime?: boolean;
   eventImpactBps: number;
   propertyAdjustmentBps?: number;
   propertyReasons?: string[];
@@ -72,7 +74,16 @@ export function calculateShadowPrice(input: ShadowPricingInput): ShadowPricingRe
   const strategy = input.strategy || DEFAULT_PRICING_STRATEGY;
   const leadDays = daysBetween(input.today, input.date);
   const weekday = weekdayAdjustment(input.date, strategy);
-  const lead = leadTimeAdjustment(leadDays, input.localHour ?? 12, strategy);
+  const localHour = input.localHour ?? 12;
+  const freeRatio = input.peerAvailableRatio ?? input.availableRatio;
+  const slowWithInventory = freeRatio >= 0.4 && (input.recentBookingRatio ?? 1) <= 0.1;
+  let lead = leadTimeAdjustment(leadDays, localHour, strategy);
+  if (input.demandGatedLeadTime && leadDays < 5) {
+    const bps = slowWithInventory ? leadDays <= 0 ? Math.max(-2_000, lead.bps)
+      : leadDays === 1 ? Math.max(-1_000, strategy.lastMinuteBps)
+      : Math.max(-500, strategy.nextSevenDaysBps) : 0;
+    lead = { bps, reason: bps < 0 ? lead.reason : "" };
+  }
   const availability = availabilityAdjustment(Math.min(1, Math.max(0, input.availableRatio)), strategy);
   const peerAvailability = input.peerAvailableRatio == null
     ? { bps: 0, reason: "" }
@@ -95,6 +106,18 @@ export function calculateShadowPrice(input: ShadowPricingInput): ShadowPricingRe
   if (eventImpactBps > 0 && leadDays >= strategy.eventProtectionLeadDays && adjustmentBps < eventImpactBps) {
     adjustmentBps = eventImpactBps;
     reasons.push("demanda festiva protegida con anticipación");
+  }
+  if (input.demandGatedLeadTime) {
+    const discountLimit = leadDays >= 5 || freeRatio <= 0.25
+      ? 0
+      : !slowWithInventory ? -500
+        : leadDays === 1 ? -1_000
+          : leadDays >= 2 ? -500
+            : localHour >= 17 ? -2_000 : localHour >= 12 ? -1_500 : -1_000;
+    if (adjustmentBps < discountLimit) {
+      adjustmentBps = discountLimit;
+      reasons.push(leadDays >= 5 ? "precio futuro protegido mientras aún hay tiempo para vender" : "descuento limitado por disponibilidad y ritmo de reservas");
+    }
   }
 
   const adjustedTarget = Math.round(input.band.targetMinor * (BASIS_POINTS + adjustmentBps) / BASIS_POINTS);

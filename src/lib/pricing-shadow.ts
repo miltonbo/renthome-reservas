@@ -17,8 +17,10 @@ import {
   type PricingStrategyConfig,
 } from "@/lib/pricing-strategy";
 import { getPricingStrategyConfig } from "@/lib/pricing-strategy-store";
-import { rentHomeOwner } from "@/lib/renthome";
+import { rentHomeOwner, rentHomeSingleNightIds } from "@/lib/renthome";
 import { isDurationPromotion, isSkyTowerDirect, nightlyFloorBobMinor, SKY_TOWER_DIRECT, skyTowerDirectNightlyPrice } from "@/lib/pricing-stay-quote";
+import { rentHomePeakNight } from "@/lib/renthome-availability-calendar";
+import { isAvailabilityBlockSummary } from "@/lib/calendar-event-kind";
 
 function dateKey(value: Date): string {
   return value.toISOString().slice(0, 10);
@@ -160,7 +162,7 @@ export async function generateShadowPrices(options: {
         checkIn: { lt: new Date(`${occupancyLookupEndExclusive}T00:00:00.000Z`) },
         checkOut: { gt: new Date(`${occupancyLookupStart}T00:00:00.000Z`) },
       },
-      select: { propertyId: true, checkIn: true, checkOut: true },
+      select: { propertyId: true, checkIn: true, checkOut: true, createdAt: true },
     }),
     prisma.calendarEvent.findMany({
       where: {
@@ -169,7 +171,7 @@ export async function generateShadowPrices(options: {
         startDate: { lte: addDays(endInclusive, 1) },
         endDate: { gt: occupancyLookupStart },
       },
-      select: { propertyId: true, startDate: true, endDate: true },
+      select: { propertyId: true, startDate: true, endDate: true, createdAt: true, summary: true },
     }),
     prisma.marketEvent.findMany({
       where: { city: "Santa Cruz de la Sierra", status: { not: "cancelled" }, startsOn: { lte: endInclusive }, endsOn: { gte: startDate } },
@@ -188,7 +190,12 @@ export async function generateShadowPrices(options: {
   const policyPropertyIds = Array.from(new Set(policies.map((policy) => policy.propertyId)));
   const rentHomeId = rentHomeOwner();
   const rentHomePropertyIds = new Set(properties.filter((property) => property.userId === rentHomeId).map((property) => property.id));
+  const rentHomePortfolio = policyPropertyIds.filter((propertyId) => rentHomePropertyIds.has(propertyId));
   const towerDirectIds = new Set(properties.filter((property) => isSkyTowerDirect(property.name, "direct", rentHomePropertyIds.has(property.id))).map((property) => property.id));
+  const singleNightIds = rentHomeId && startDate <= calculationToday && calculationToday < endExclusive &&
+    policies.some((policy) => policy.channel === "direct" && rentHomePropertyIds.has(policy.propertyId))
+    ? await rentHomeSingleNightIds(prisma, rentHomeId, calculationToday, calculationToday)
+    : new Set<number>();
   const policyMap = new Map<number, typeof policies>();
   const promotionMap = new Map<string, typeof promotions>();
   const knowledgeMap = new Map(properties.map((property) => [
@@ -208,14 +215,25 @@ export async function generateShadowPrices(options: {
   }
 
   const occupiedByProperty = new Map<number, Array<{ start: string; end: string }>>();
+  const recentByProperty = new Map<number, Array<{ start: string; end: string }>>();
+  const recentCutoff = Date.now() - 24 * 60 * 60 * 1000;
+  function recordRecent(propertyId: number, range: { start: string; end: string }) {
+    const rows = recentByProperty.get(propertyId) || [];
+    rows.push(range);
+    recentByProperty.set(propertyId, rows);
+  }
   for (const reservation of reservations) {
     const rows = occupiedByProperty.get(reservation.propertyId) || [];
-    rows.push({ start: dateKey(reservation.checkIn), end: dateKey(reservation.checkOut) });
+    const range = { start: dateKey(reservation.checkIn), end: dateKey(reservation.checkOut) };
+    rows.push(range);
+    if (reservation.createdAt.getTime() >= recentCutoff) recordRecent(reservation.propertyId, range);
     occupiedByProperty.set(reservation.propertyId, rows);
   }
   for (const event of calendarEvents) {
     const rows = occupiedByProperty.get(event.propertyId) || [];
-    rows.push({ start: event.startDate, end: event.endDate });
+    const range = { start: event.startDate, end: event.endDate };
+    rows.push(range);
+    if (event.createdAt.getTime() >= recentCutoff && !isAvailabilityBlockSummary(event.summary)) recordRecent(event.propertyId, range);
     occupiedByProperty.set(event.propertyId, rows);
   }
 
@@ -258,14 +276,24 @@ export async function generateShadowPrices(options: {
     for (const propertyId of policyPropertyIds) {
       const propertyPolicies = policyMap.get(propertyId) || [];
       const knowledge = knowledgeMap.get(propertyId);
-      const peerIds = knowledge ? peerGroups.get(pricingPeerKey(knowledge)) || [] : [];
+      const isRentHome = rentHomePropertyIds.has(propertyId);
+      const comparableIds = knowledge ? peerGroups.get(pricingPeerKey(knowledge)) || [] : [];
+      const peerIds = isRentHome ? comparableIds.filter((id) => rentHomePropertyIds.has(id)) : comparableIds;
+      const portfolio = isRentHome ? rentHomePortfolio : policyPropertyIds;
+      const paceIds = peerIds.length >= 2 ? peerIds : portfolio;
+      const recentBookingRatio = paceIds.filter((id) =>
+        recentByProperty.get(id)?.some((range) => overlaps(date, range.start, range.end)),
+      ).length / paceIds.length;
       const oneNightGap = isOneNightGap(date, calculationToday, occupiedByProperty.get(propertyId) || []);
       const byChannel = new Map(propertyPolicies.map((policy) => [policy.channel, policy]));
       const channelResults = new Map<string, ReturnType<typeof calculateShadowPrice>>();
       for (const policy of propertyPolicies) {
+        const rentHomeDirect = isRentHome && policy.channel === "direct";
+        const directSingle = rentHomeDirect && date === calculationToday && singleNightIds.has(propertyId);
+        const channelGap = oneNightGap;
         const towerDirect = policy.channel === "direct" && towerDirectIds.has(propertyId);
-        const availableRatio = policy.channel === "booking"
-          ? channelAvailabilityRatio(policyPropertyIds, policy.channel)
+        const availableRatio = isRentHome || policy.channel === "booking"
+          ? channelAvailabilityRatio(portfolio, policy.channel)
           : physicalAvailableRatio;
         const peerAvailableRatio = peerIds.length >= 2
           ? channelAvailabilityRatio(peerIds, policy.channel)
@@ -282,7 +310,7 @@ export async function generateShadowPrices(options: {
           ? []
           : [learning.adjustmentBps > 0 ? "desempeño histórico superior al canal" : "ritmo histórico inferior a comparables"];
         const baseFloorBobMinor = nightlyFloorBobMinor(policy, exchangeRate.bobPerUsd, rentHomePropertyIds.has(propertyId));
-        const effectiveFloorBobMinor = towerDirect ? SKY_TOWER_DIRECT.standard.min : baseFloorBobMinor + (oneNightGap ? strategy.oneNightGapPremiumBobMinor : 0);
+        const effectiveFloorBobMinor = towerDirect ? SKY_TOWER_DIRECT.standard.min : baseFloorBobMinor + (channelGap ? strategy.oneNightGapPremiumBobMinor : 0);
         const floorInChannelMinor = convertMinor(effectiveFloorBobMinor, "BOB", policy.currency, exchangeRate.bobPerUsd);
         const result = calculateShadowPrice({
           band: { floorMinor: floorInChannelMinor, targetMinor: policy.targetMinor },
@@ -290,6 +318,8 @@ export async function generateShadowPrices(options: {
           today: calculationToday,
           availableRatio,
           peerAvailableRatio,
+          recentBookingRatio,
+          demandGatedLeadTime: isRentHome,
           eventImpactBps,
           propertyAdjustmentBps: knowledgeAdjustment.bps + learning.adjustmentBps,
           propertyReasons: [...knowledgeAdjustment.reasons, ...learningReasons],
@@ -303,15 +333,23 @@ export async function generateShadowPrices(options: {
           result.recommendedMinor = skyTowerDirectNightlyPrice(result.recommendedMinor, false);
           result.netMinor = result.recommendedMinor;
         }
-        if (oneNightGap) result.reasons.unshift(towerDirect ? "hueco de una noche: tarifa especial de Sky Tower" : `hueco de una noche: limpieza + Bs ${strategy.oneNightGapPremiumBobMinor / 100}`);
+        if (channelGap) result.reasons.unshift(towerDirect ? "hueco de una noche: tarifa especial de Sky Tower" : `hueco de una noche: limpieza + Bs ${strategy.oneNightGapPremiumBobMinor / 100}`);
         channelResults.set(policy.channel, result);
         if (!occupiedIds.has(propertyId)) decisionCandidates.push({
           propertyId, channel: policy.channel, stayDate: date, previousMinor: null,
-          recommendedMinor: towerDirect && oneNightGap ? skyTowerDirectNightlyPrice(result.recommendedMinor, true) : result.recommendedMinor,
+          recommendedMinor: !directSingle ? result.recommendedMinor : towerDirect
+            ? skyTowerDirectNightlyPrice(result.recommendedMinor, true)
+            : result.recommendedMinor + (channelGap ? 0 : convertMinor(strategy.oneNightGapPremiumBobMinor, "BOB", policy.currency, exchangeRate.bobPerUsd)),
           currency: policy.currency,
-          floorMinor: towerDirect && oneNightGap ? SKY_TOWER_DIRECT.single.min : effectiveFloorBobMinor, floorCurrency: "BOB",
-          promotionBps: result.appliedPromotionBps, commissionBps: policy.commissionBps,
-          minNights: oneNightGap ? policy.gapMinNights : policy.defaultMinNights,
+          floorMinor: !directSingle ? effectiveFloorBobMinor : towerDirect
+            ? SKY_TOWER_DIRECT.single.min
+            : effectiveFloorBobMinor + (channelGap ? 0 : strategy.oneNightGapPremiumBobMinor),
+          floorCurrency: "BOB",
+          promotionBps: directSingle ? 0 : result.appliedPromotionBps, commissionBps: policy.commissionBps,
+          minNights: rentHomeDirect
+            ? rentHomePeakNight(date) ? Math.max(3, policy.defaultMinNights)
+              : directSingle ? 1 : Math.max(2, policy.defaultMinNights)
+            : oneNightGap ? policy.gapMinNights : policy.defaultMinNights,
           availableRatioBps: Math.round(availableRatio * 10_000), leadDays: daysBetween(calculationToday, date),
           eventImpactBps, learningAdjustmentBps: learning.adjustmentBps,
           reasonSummary: result.reasons.join("; "),
