@@ -10,6 +10,8 @@ import { enqueuePricingAutomationRuns } from "@/lib/pricing-automation";
 import { refreshPricingFeedback } from "@/lib/pricing-feedback";
 import { maintainDamageEvidence } from "@/lib/damage-evidence";
 
+const cron = globalThis as typeof globalThis & { deptosboCalendarCronRunning?: boolean };
+
 /**
  * GET /api/calendar/cron?secret=xxx
  * Called by the system cron on the droplet (scripts/cron-sync.sh) every 10 min.
@@ -26,8 +28,19 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  after(() => maintainDamageEvidence().catch(console.error));
+  if (cron.deptosboCalendarCronRunning) {
+    return NextResponse.json({ ok: true, skipped: true, reason: "Cron already running" }, { status: 202 });
+  }
+  cron.deptosboCalendarCronRunning = true;
+  try {
+    return await runCron(source);
+  } finally {
+    cron.deptosboCalendarCronRunning = false;
+    after(() => maintainDamageEvidence().catch(console.error));
+  }
+}
 
+async function runCron(source: string) {
   await prisma.syncLog.create({
     data: {
       level: "info",

@@ -1,6 +1,7 @@
 import "server-only";
 
 import { prisma } from "@/lib/prisma";
+import { queueCalendarPricingJob } from "@/lib/background-job-queue";
 import { getOfficialExchangeRate } from "@/lib/bcb-exchange-rate";
 import { calculateShadowPrice, combinedPromotionBps } from "@/lib/pricing-engine";
 import { eventFamilyKey, getPricingHistoricalCalibration, type EventCalibrationProfile } from "@/lib/pricing-history-calibration";
@@ -132,11 +133,17 @@ export function marketEventImpactBps(
   return Math.min(strategy.eventImpactCapBps, holidayImpact + independentImpact);
 }
 
-export async function generateShadowPrices(options: {
+type ShadowPricingOptions = {
   propertyIds: number[];
   startDate?: string;
   days?: number;
-}) {
+};
+
+export function generateShadowPrices(options: ShadowPricingOptions) {
+  return queueCalendarPricingJob(() => calculateShadowPrices(options));
+}
+
+async function calculateShadowPrices(options: ShadowPricingOptions) {
   const startDate = options.startDate || todayInBolivia();
   const calculationToday = todayInBolivia();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate)) throw new RangeError("startDate must use YYYY-MM-DD");

@@ -109,10 +109,12 @@ async function purgeOrphanedEvidence(now: Date) {
   }
 }
 
-let maintenance: Promise<void> | null = null;
+const evidenceWorker = globalThis as typeof globalThis & { deptosboEvidenceMaintenance?: Promise<void> };
+
 export function maintainDamageEvidence() {
-  maintenance ??= processDamageEvidence().finally(() => { maintenance = null; });
-  return maintenance;
+  return evidenceWorker.deptosboEvidenceMaintenance ??= processDamageEvidence().finally(() => {
+    delete evidenceWorker.deptosboEvidenceMaintenance;
+  });
 }
 
 async function processDamageEvidence() {
@@ -131,17 +133,19 @@ async function processDamageEvidence() {
     await prisma.damageEvidence.deleteMany({ where: { id } });
   }
   await purgeOrphanedEvidence(now);
-  const video = await prisma.$transaction(async (db) => {
-    if (await db.damageEvidence.count({ where: { status: "processing" } })) return null;
-    const next = await db.damageEvidence.findFirst({
-      where: { kind: "video", status: "queued", expiresAt: { gt: now }, removedAt: null, report: { deletedAt: null } },
-      orderBy: { createdAt: "asc" },
-    });
-    if (!next) return null;
-    const claim = await db.damageEvidence.updateMany({ where: { id: next.id, status: "queued" }, data: { status: "processing", processingAt: now } });
-    return claim.count === 1 ? next : null;
+  const video = await prisma.damageEvidence.findFirst({
+    where: { kind: "video", status: "queued", expiresAt: { gt: now }, removedAt: null, report: { deletedAt: null } },
+    orderBy: { createdAt: "asc" },
+    select: { id: true },
   });
   if (!video) return;
+  const claimed = await prisma.$executeRaw`
+    UPDATE "DamageEvidence" SET "status" = 'processing', "processingAt" = ${now.toISOString()}
+    WHERE "id" = ${video.id} AND "status" = 'queued' AND "removedAt" IS NULL
+      AND EXISTS (SELECT 1 FROM "DamageReport" WHERE "id" = "DamageEvidence"."reportId" AND "deletedAt" IS NULL)
+      AND NOT EXISTS (SELECT 1 FROM "DamageEvidence" WHERE "status" = 'processing')
+  `;
+  if (claimed !== 1) return;
   try {
     await execute(process.env.DAMAGE_FFMPEG || "ffmpeg", [
       "-nostdin", "-v", "error", "-y", "-threads", "1", "-filter_threads", "1", "-i", incomingFile(video.id),

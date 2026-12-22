@@ -37,8 +37,9 @@ fi
 # -f  fail loudly on 4xx/5xx
 # -s  silent (no progress)
 # -S  show errors anyway
-# -m  hard cap on total time
-HTTP_OUT="$(curl -fsS -m 30 "${ENDPOINT}?secret=${CRON_SECRET}" 2>&1)"
+# A full sync can take over a minute even on a healthy server. Keep the
+# deadline below the 10-minute cron interval and let the app reject overlap.
+HTTP_OUT="$(curl -fsS --connect-timeout 5 --max-time 300 "${ENDPOINT}?secret=${CRON_SECRET}" 2>&1)"
 RC=$?
 
 if [ $RC -ne 0 ]; then

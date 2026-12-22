@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { parseICal, type ICalEvent } from "@/lib/ical";
 import { isAvailabilityBlockSummary } from "@/lib/calendar-event-kind";
 import { recalculatePricingAfterReservation } from "@/lib/pricing-reservation-refresh";
+import { queueCalendarPricingJob } from "@/lib/background-job-queue";
 
 /**
  * Fetch and parse an iCal feed from a URL.
@@ -64,22 +65,26 @@ async function log(
  * properties), not every other host's feeds. Scoping it keeps a manual
  * press cheap on the small droplet.
  */
-export async function syncAllCalendars(opts?: {
+type CalendarSyncOptions = {
   propertyIds?: number[];
   platforms?: string[];
-}): Promise<{
-  propertiesSynced: number;
-  newEvents: number;
-  removedEvents: number;
-  errors: number;
-}> {
+};
+
+export async function syncAllCalendars(opts?: CalendarSyncOptions) {
+  const { summary, receivedReservations } = await queueCalendarPricingJob(() => runCalendarSync(opts));
+  // The refresh joins the same queue after the calendar write job finishes.
+  if (receivedReservations > 0) await recalculatePricingAfterReservation("calendar-sync");
+  return summary;
+}
+
+async function runCalendarSync(opts?: CalendarSyncOptions) {
   const summary = { propertiesSynced: 0, newEvents: 0, removedEvents: 0, errors: 0 };
   let receivedReservations = 0;
 
   // An empty (but present) propertyIds list means "nothing to sync" —
   // return early rather than letting `in: []` fall through.
-  if (opts?.propertyIds && opts.propertyIds.length === 0) return summary;
-  if (opts?.platforms && opts.platforms.length === 0) return summary;
+  if (opts?.propertyIds && opts.propertyIds.length === 0) return { summary, receivedReservations };
+  if (opts?.platforms && opts.platforms.length === 0) return { summary, receivedReservations };
 
   // Get the calendar links to sync, grouped by property. When scoped,
   // only the requested properties' links are fetched.
@@ -91,7 +96,7 @@ export async function syncAllCalendars(opts?: {
     include: { property: true },
   });
 
-  if (links.length === 0) return summary;
+  if (links.length === 0) return { summary, receivedReservations };
 
   // Group by property
   const byProperty = new Map<number, typeof links>();
@@ -505,9 +510,5 @@ export async function syncAllCalendars(opts?: {
     summary.errors > 0 ? "warn" : "success"
   );
 
-  if (receivedReservations > 0) {
-    await recalculatePricingAfterReservation("calendar-sync");
-  }
-
-  return summary;
+  return { summary, receivedReservations };
 }
