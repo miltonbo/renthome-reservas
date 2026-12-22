@@ -32,10 +32,11 @@ export async function rentHomePublishedListing(propertyId: number) {
 export async function rentHomeServedGuestCount() {
   const owner = rentHomeOwner();
   if (!owner) return 0;
-  return prisma.guest.count({ where: { reservation: {
+  const stays = await prisma.reservation.findMany({ where: {
     checkOut: { lt: new Date(`${boliviaDateString()}T00:00:00Z`) }, status: "confirmed", extensionOfId: null,
     property: { userId: owner, financialModel: { not: "parking" } },
-  } } });
+  }, select: { _count: { select: { guests: true } } } });
+  return stays.reduce((count, stay) => count + Math.max(1, stay._count.guests), 0);
 }
 
 export function rentHomeDates(input: { checkIn?: unknown; checkOut?: unknown; guests?: unknown }) {

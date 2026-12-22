@@ -10,7 +10,10 @@ export function RentHomeReviews({ servedGuests }: { servedGuests: number }) {
   return <section aria-labelledby="renthome-reviews" className="mt-10 space-y-4 border-t border-[var(--rh-line)] pt-7">
     <div className="flex flex-wrap items-baseline justify-between gap-2">
       <h2 id="renthome-reviews" className="text-2xl font-extrabold">Opiniones de huéspedes</h2>
-      {servedGuests > 0 && <p className="font-bold text-[var(--rh-brand)]">{servedGuests.toLocaleString("es-BO")} huéspedes atendidos</p>}
+      {servedGuests > 0 && <div>
+        <p className="font-bold text-[var(--rh-brand)]">Al menos {servedGuests.toLocaleString("es-BO")} huéspedes atendidos</p>
+        <p className="text-xs text-[var(--rh-muted)]">Según las estadías completadas registradas en RentHome.</p>
+      </div>}
     </div>
     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
       {reviews.map(({ date, summary }) => <article key={date} className="rounded-xl border border-[var(--rh-line)] bg-white p-4">

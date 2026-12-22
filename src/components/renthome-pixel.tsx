@@ -10,6 +10,7 @@ type Pixel = ((...args: unknown[]) => void) & {
   queue?: unknown[][];
   loaded?: boolean;
   version?: string;
+  disablePushState?: boolean;
 };
 const browser = () => window as typeof window & { fbq?: Pixel; _fbq?: Pixel };
 let initialized = false;
@@ -27,7 +28,8 @@ function getPixel() {
       if (fbq.callMethod) fbq.callMethod(...args);
       else queue.push(args);
     };
-    Object.assign(fbq, { push: fbq, queue, loaded: true, version: "2.0" });
+    // RentHome sends PageView on route changes, including SPA navigation.
+    Object.assign(fbq, { push: fbq, queue, loaded: true, version: "2.0", disablePushState: true });
     target.fbq = target._fbq = fbq;
     if (publicSite) {
       const script = document.createElement("script");
@@ -37,6 +39,7 @@ function getPixel() {
     }
   }
   if (!initialized) {
+    target.fbq.disablePushState = true;
     target.fbq("set", "autoConfig", false, pixelId);
     target.fbq("init", pixelId);
     initialized = true;
