@@ -1,13 +1,14 @@
 import { priceForGuests } from "@/lib/pricing";
 import { rentHomeBuildingDistance } from "@/lib/renthome-building-locations";
 
-export type RentHomeGroupUnit = { propertyId: number; title: string; building: string; guests: number; totalMinor: number; savingsMinor: number };
-export type RentHomeGroup = { building: string; distanceMeters: number; units: RentHomeGroupUnit[]; totalMinor: number; savingsMinor: number };
-type Candidate = { id: number; building: string; details: { capacity: number; title: string }; totalMinor: number | null; savingsMinor?: number };
+export type RentHomeGroupUnit = { propertyId: number; title: string; building: string; guests: number; totalMinor: number; savingsMinor: number; launchSavingsMinor: number };
+export type RentHomeGroup = { building: string; distanceMeters: number; units: RentHomeGroupUnit[]; totalMinor: number; savingsMinor: number; launchSavingsMinor: number };
+type Candidate = { id: number; building: string; details: { capacity: number; title: string }; totalMinor: number | null; savingsMinor?: number; launchSavingsMinor?: number };
 
-export function rentHomeStayForGuests(totalMinor: number, savingsMinor: number, guests: number) {
+export function rentHomeStayForGuests(totalMinor: number, savingsMinor: number, guests: number, launchSavingsMinor = 0) {
   const total = priceForGuests(totalMinor, guests);
-  return { totalMinor: total, savingsMinor: priceForGuests(totalMinor + savingsMinor, guests) - total };
+  const beforeLaunch = priceForGuests(totalMinor + launchSavingsMinor, guests);
+  return { totalMinor: total, savingsMinor: priceForGuests(totalMinor + launchSavingsMinor + savingsMinor, guests) - beforeLaunch, launchSavingsMinor: beforeLaunch - total };
 }
 
 export function quoteRentHomeGroup(selected: Candidate[], guests: number): RentHomeGroup | null {
@@ -28,6 +29,7 @@ export function quoteRentHomeGroup(selected: Candidate[], guests: number): RentH
 
   const units = selected.map((item): RentHomeGroupUnit => ({
     propertyId: item.id, title: item.details.title, building: item.building, guests: 1, totalMinor: item.totalMinor!, savingsMinor: item.savingsMinor ?? 0,
+    launchSavingsMinor: item.launchSavingsMinor ?? 0,
   }));
   let remaining = guests - units.length;
   for (let occupancy = 2; remaining > 0; occupancy++) {
@@ -39,12 +41,13 @@ export function quoteRentHomeGroup(selected: Candidate[], guests: number): RentH
   }
   const quotedUnits = units.map((unit) => ({
     ...unit,
-    ...rentHomeStayForGuests(unit.totalMinor, unit.savingsMinor, unit.guests),
+    ...rentHomeStayForGuests(unit.totalMinor, unit.savingsMinor, unit.guests, unit.launchSavingsMinor),
   }));
   return {
     building: buildings.join(" · "), distanceMeters, units: quotedUnits,
     totalMinor: quotedUnits.reduce((total, item) => total + item.totalMinor, 0),
     savingsMinor: quotedUnits.reduce((total, item) => total + item.savingsMinor, 0),
+    launchSavingsMinor: quotedUnits.reduce((total, item) => total + item.launchSavingsMinor, 0),
   };
 }
 

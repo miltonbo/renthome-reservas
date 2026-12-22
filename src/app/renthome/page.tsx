@@ -1,4 +1,5 @@
 import { RentHomeSite } from "@/components/renthome-site";
+import { rentHomeServedGuestCount } from "@/lib/renthome";
 
 export const metadata = {
   title: "RentHome Departamentos · Santa Cruz de la Sierra",
@@ -8,5 +9,6 @@ export const metadata = {
 export default async function RentHomePage({ searchParams }: {
   searchParams: Promise<{ checkIn?: string; checkOut?: string; guests?: string }>;
 }) {
-  return <RentHomeSite initialDates={await searchParams} />;
+  const [initialDates, servedGuests] = await Promise.all([searchParams, rentHomeServedGuestCount()]);
+  return <RentHomeSite initialDates={initialDates} servedGuests={servedGuests} />;
 }

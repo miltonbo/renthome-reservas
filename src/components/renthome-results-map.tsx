@@ -1,15 +1,14 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { control, divIcon, DomEvent, layerGroup, map, marker, point, popup, tileLayer, type LatLngTuple, type LayerGroup, type Map as LeafletMap, type Popup } from "leaflet";
+import { circle, control, divIcon, DomEvent, layerGroup, map, marker, point, popup, tileLayer, type LatLngTuple, type LayerGroup, type Map as LeafletMap, type Popup } from "leaflet";
 import "leaflet/dist/leaflet.css";
 import type { RentHomeDetails } from "@/lib/renthome-listing-details";
+import { rentHomeMoney as price } from "@/lib/renthome-public";
 
 type MapListing = { id: number; details: RentHomeDetails; totalMinor: number | null; mapLocation: LatLngTuple | null };
 type PricedListing = MapListing & { totalMinor: number; mapLocation: LatLngTuple };
 const equipetrol: LatLngTuple = [-17.766, -63.196];
-const bolivianos = new Intl.NumberFormat("es-BO", { maximumFractionDigits: 2 });
-const price = (minor: number) => `Bs ${bolivianos.format(minor / 100)}`;
 const pinWidth = 104;
 const pinHeight = 36;
 const pinTip = 5;
@@ -36,7 +35,7 @@ function buildingOptions(listings: PricedListing[], search: string) {
   return content;
 }
 
-export default function RentHomeResultsMap({ listings, search }: { listings: MapListing[]; search: string }) {
+export default function RentHomeResultsMap({ listings, search, zone }: { listings: MapListing[]; search: string; zone?: LatLngTuple }) {
   const container = useRef<HTMLDivElement>(null);
   const pins = useRef<LayerGroup | null>(null);
   const mapView = useRef<LeafletMap | null>(null);
@@ -88,6 +87,16 @@ export default function RentHomeResultsMap({ listings, search }: { listings: Map
       view.remove();
     };
   }, []);
+
+  const [latitude, longitude] = zone ?? [];
+  useEffect(() => {
+    const view = mapView.current;
+    if (!view || latitude == null || longitude == null) return;
+    const coordinates: LatLngTuple = [latitude, longitude];
+    view.setView(coordinates, 15);
+    const area = circle(coordinates, { radius: 250, color: "#17606c", fillOpacity: 0.2, interactive: false }).addTo(view);
+    return () => { area.remove(); };
+  }, [latitude, longitude]);
 
   useEffect(() => {
     const view = mapView.current;
@@ -166,14 +175,14 @@ export default function RentHomeResultsMap({ listings, search }: { listings: Map
   }, [locations, search]);
 
   return (
-    <aside aria-label="Mapa de alojamientos" className="overflow-hidden rounded-2xl border border-[var(--rh-line)] bg-white">
+    <aside aria-label={zone ? "Mapa de la zona aproximada" : "Mapa de alojamientos"} className="overflow-hidden rounded-2xl border border-[var(--rh-line)] bg-white">
       <div className="border-b border-[var(--rh-line)] px-4 py-3">
-        <h3 className="font-bold">Mapa de alojamientos</h3>
-        <p className="text-sm text-[var(--rh-muted)]">Totales en Bs por estadía · Acerca el mapa para ver más opciones.</p>
+        <h3 className="font-bold">{zone ? "Zona aproximada" : "Mapa de alojamientos"}</h3>
+        {!zone && <p className="text-sm text-[var(--rh-muted)]">Totales en Bs por estadía · Acerca el mapa para ver más opciones.</p>}
       </div>
       <div className="relative isolate bg-[var(--rh-tint)]">
-        <div ref={container} className="h-[330px] w-full bg-[var(--rh-tint)] lg:h-[clamp(420px,65vh,660px)]" />
-        {mapUnavailable && <p role="status" className="absolute bottom-7 left-3 z-[500] rounded-lg bg-white px-3 py-2 text-sm shadow">No se pudo cargar el mapa base. Puedes consultar los alojamientos de la lista.</p>}
+        <div ref={container} className={`w-full bg-[var(--rh-tint)] ${zone ? "h-60" : "h-[330px] lg:h-[clamp(420px,65vh,660px)]"}`} />
+        {mapUnavailable && <p role="status" className="absolute bottom-7 left-3 z-[500] rounded-lg bg-white px-3 py-2 text-sm shadow">No se pudo cargar el mapa base.</p>}
       </div>
       {unmapped > 0 && <p className="border-t border-[var(--rh-line)] px-4 py-3 text-xs text-[var(--rh-muted)]">{unmapped === 1 ? "Un alojamiento solo aparece en la lista." : `${unmapped} alojamientos solo aparecen en la lista.`}</p>}
     </aside>

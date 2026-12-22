@@ -50,6 +50,15 @@ const nextConfig: NextConfig = {
           { key: "Content-Security-Policy", value: CSP_HEADER_VALUE },
         ],
       },
+      {
+        source: "/renthome/:path*",
+        headers: [{ key: "Content-Security-Policy", value: CSP_DIRECTIVES.map((directive) => {
+          if (directive.startsWith("script-src")) return directive + " https://connect.facebook.net";
+          if (directive.startsWith("connect-src")) return directive + " https://www.facebook.com";
+          if (directive.startsWith("img-src")) return directive + " https://www.facebook.com https://tile.openstreetmap.org";
+          return directive;
+        }).join("; ") }],
+      },
     ];
   },
 

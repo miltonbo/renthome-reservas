@@ -6,7 +6,8 @@ import { rentHomeAvailability, rentHomeCatalog, rentHomeDates } from "@/lib/rent
 import { checkRateLimit } from "@/lib/rate-limit";
 import { boliviaDateString } from "@/lib/messaging-availability";
 import { quoteRentHomeGroup, rentHomeGroups, rentHomeStayForGuests } from "@/lib/renthome-group";
-import { rentHomePublicMapLocation } from "@/lib/renthome-building-locations";
+import { rentHomeLandmarkDistances, rentHomePublicMapLocation } from "@/lib/renthome-building-locations";
+import { rentHomeWhatsApp } from "@/lib/renthome-public";
 
 class RequestConflict extends Error {
   constructor(readonly code: "duplicate_request" | "active_request" | "availability_changed", message: string) {
@@ -46,9 +47,13 @@ export async function GET(request: NextRequest) {
   const groups = (allGroups ? alternatives : alternatives.slice(0, 3)).map((group) => ({
     ...group, distanceMeters: group.distanceMeters > 0 ? Math.max(10, Math.round(group.distanceMeters / 10) * 10) : 0,
   }));
-  const listings = (allGroups ? [] : options.filter((item) => item.details.capacity >= guests)).map(({ building, totalMinor, savingsMinor, ...listing }) => {
-    const quote = totalMinor == null ? { totalMinor, savingsMinor } : rentHomeStayForGuests(totalMinor, savingsMinor, guests);
-    return { ...listing, ...quote, mapLocation: rentHomePublicMapLocation(building) };
+  const listings = (allGroups ? [] : options.filter((item) => item.details.capacity >= guests)).map(({ building, totalMinor, savingsMinor, launchSavingsMinor, ...listing }) => {
+    const quote = totalMinor == null ? { totalMinor, savingsMinor, launchSavingsMinor } : rentHomeStayForGuests(totalMinor, savingsMinor, guests, launchSavingsMinor);
+    const mapLocation = rentHomePublicMapLocation(building);
+    const approximateLocation: [number, number] | null = mapLocation
+      ? [Number(mapLocation[0].toFixed(3)), Number(mapLocation[1].toFixed(3))]
+      : /equipetrol/i.test(listing.details.area) ? [-17.766, -63.196] : null;
+    return { ...listing, ...quote, mapLocation, approximateLocation, distances: approximateLocation ? rentHomeLandmarkDistances(approximateLocation) : [] };
   });
   return NextResponse.json({ listings, groups, groupCount: alternatives.length }, { headers: { "Cache-Control": "no-store" } });
 }
@@ -146,5 +151,5 @@ export async function POST(request: NextRequest) {
     tag: "preconfirmada-" + code,
   }).catch(() => console.warn("No se pudo enviar el aviso de preconfirmación.")));
   const message = `Hola, quiero confirmar mi reserva ${code}${group ? ` de ${group.units.length} departamentos para ${query.guests} huéspedes` : ""}. Mi fecha de ingreso es el ${shortDate(query.checkIn)} y mi fecha de salida es el ${shortDate(query.checkOut)}.`;
-  return NextResponse.json({ code, whatsapp: `https://wa.me/59177175497?text=${encodeURIComponent(message)}` }, { status: 201 });
+  return NextResponse.json({ code, totalMinor, whatsapp: `${rentHomeWhatsApp}?text=${encodeURIComponent(message)}` }, { status: 201 });
 }

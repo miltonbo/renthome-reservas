@@ -85,6 +85,14 @@ describe("RentHome direct request WhatsApp confirmation", () => {
     }));
   });
 
+  it("returns the recorded total for Lead and the public WhatsApp number", async () => {
+    const response = await send();
+    expect(response.status).toBe(201);
+    const receipt = await response.json();
+    expect(receipt.totalMinor).toBe(50_000);
+    expect(receipt.whatsapp).toMatch(/^https:\/\/wa\.me\/59174534737\?text=/);
+  });
+
   it("asks for explicit confirmation before accepting a different stay", async () => {
     db.rentHomeRequest.findMany.mockResolvedValue([{ state: "pending", requestedPropertyId: 20, units: [] }]);
     const warning = await send({ phone: "00591 70000001" });

@@ -15,17 +15,21 @@ import { RentHomeStaySavings } from "./renthome-stay-savings";
 import { RentHomeSearch, rentHomeDateLabel as dateLabel, type RentHomeDates as Dates } from "./renthome-search";
 import { parseReservationDate, reservationNights } from "@/lib/reservation-dates";
 import { rentHomePublicLocation, rentHomeServices, type RentHomeDetails } from "@/lib/renthome-listing-details";
+import { rentHomeLaunchPercent, rentHomeMoney as money, rentHomeWhatsApp } from "@/lib/renthome-public";
+import { RentHomeBrand, RentHomeConditions, RentHomeNightlyBreakdown, RentHomeTotal, RentHomeWhatsAppLink } from "./renthome-booking-summary";
+import { trackRentHomeEvent } from "./renthome-pixel";
+import { RentHomeReviews } from "./renthome-reviews";
 
 type Listing = {
   id: number; details: RentHomeDetails; photos: string[];
   mapLocation: [number, number] | null;
-  checkInTime: string; checkOutTime: string; totalMinor: number | null; savingsMinor: number;
+  checkInTime: string; checkOutTime: string; totalMinor: number | null; savingsMinor: number; launchSavingsMinor: number;
+  fromMinor: number | null; approximateLocation: [number, number] | null; distances: { label: string; km: number }[];
 };
-const money = (amount: number) => `Bs ${(amount / 100).toLocaleString("es-BO", { maximumFractionDigits: 2 })}`;
 const photoUrl = (id: number, photo: string) => `/api/renthome/photos/${id}/${photo}`;
 const filters = ["Piscina", "Balcón", "Gimnasio", "Cowork", "Sauna"];
 const launchNoticeKey = "renthome-launch-discount-seen";
-const launchDiscount = "10 % de descuento";
+const launchDiscount = `Hasta ${rentHomeLaunchPercent} % de descuento`;
 let launchNoticeShown = false;
 const RentHomeResultsMap = dynamic(() => import("./renthome-results-map"), {
   ssr: false,
@@ -94,7 +98,7 @@ function LaunchNotice() {
           </h2>
         </div>
         <div className="space-y-5 px-6 py-6 sm:px-9">
-          <p id="renthome-launch-description" className="text-pretty text-[var(--rh-muted)]">El descuento ya está incluido en los precios de todos nuestros departamentos.</p>
+          <p id="renthome-launch-description" className="text-pretty text-[var(--rh-muted)]">El precio final muestra el descuento disponible para tus fechas.</p>
           <button className="min-h-12 w-full rounded-lg bg-[var(--rh-brand)] px-5 font-bold text-white hover:bg-[var(--rh-deep)]">Seguir explorando</button>
         </div>
       </form>
@@ -126,8 +130,12 @@ function ListingCard({ listing, query }: { listing: Listing; query: Dates | null
         <p className="flex items-start gap-2 text-sm text-[var(--rh-muted)]"><MapPin size={16} aria-hidden className="mt-0.5 shrink-0" /> {rentHomePublicLocation(listing.details)}</p>
         <p className="flex items-start gap-2 text-sm text-[var(--rh-muted)]"><Users size={16} aria-hidden className="mt-0.5 shrink-0" /> <span>Hasta {listing.details.capacity} huéspedes{firstService && ` · ${firstService}`}</span></p>
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--rh-line)] pt-3">
-          <span className="text-sm text-[var(--rh-muted)]">{listing.totalMinor != null ? <><strong className="text-lg tabular-nums text-[var(--rh-ink)]">{money(listing.totalMinor)}</strong> total</> : "Precio según fechas"}</span>
-          {query && listing.totalMinor !== null ? <Link href={rentHomeBookingLink(query,[listing.id])} className="inline-flex min-h-10 items-center rounded-lg bg-[var(--rh-brand)] px-3 text-sm font-extrabold text-white hover:bg-[var(--rh-deep)]">Reservar</Link> : <Link href={url} aria-label={`Ver ficha de ${listing.details.title}`} className="inline-flex min-h-10 items-center gap-1.5 text-sm font-extrabold text-[var(--rh-brand)] hover:underline">Ver <ArrowRight size={15} aria-hidden /></Link>}
+          <div className="space-y-1">
+            {listing.fromMinor != null && <p className="text-sm font-bold tabular-nums">Desde {money(listing.fromMinor)}/noche</p>}
+            {listing.totalMinor != null && <RentHomeTotal {...listing} totalMinor={listing.totalMinor} />}
+            {listing.fromMinor == null && listing.totalMinor == null && <span className="text-sm text-[var(--rh-muted)]">Sin tarifa disponible</span>}
+          </div>
+          {query && listing.totalMinor !== null ? <Link href={rentHomeBookingLink(query,[listing.id])} onClick={() => trackRentHomeEvent("InitiateCheckout", [listing.id], listing.details.title, listing.totalMinor!)} className="inline-flex min-h-11 items-center rounded-lg bg-[var(--rh-brand)] px-3 text-sm font-extrabold text-white hover:bg-[var(--rh-deep)]">Reservar</Link> : <Link href={url} aria-label={`Ver ficha de ${listing.details.title}`} className="inline-flex min-h-11 items-center gap-1.5 text-sm font-extrabold text-[var(--rh-brand)] hover:underline">Ver <ArrowRight size={15} aria-hidden /></Link>}
         </div>
         <RentHomeStaySavings dates={query} savingsMinor={listing.savingsMinor} />
       </div>
@@ -135,7 +143,7 @@ function ListingCard({ listing, query }: { listing: Listing; query: Dates | null
   );
 }
 
-export function RentHomeSite({ propertyId, initialDates }: { propertyId?: number; initialDates?: Partial<Dates> }) {
+export function RentHomeSite({ propertyId, initialDates, servedGuests = 0 }: { propertyId?: number; initialDates?: Partial<Dates>; servedGuests?: number }) {
   const [dates, setDates] = useState<Dates>(() => ({
     checkIn: parseReservationDate(initialDates?.checkIn)?.toISOString().slice(0, 10) ?? "",
     checkOut: parseReservationDate(initialDates?.checkOut)?.toISOString().slice(0, 10) ?? "",
@@ -239,6 +247,12 @@ export function RentHomeSite({ propertyId, initialDates }: { propertyId?: number
   }, [loading]);
 
   const property = catalog.find((item) => item.id === propertyId);
+  const viewedProperty = useRef<number | null>(null);
+  useEffect(() => {
+    if (!property || viewedProperty.current === property.id) return;
+    viewedProperty.current = property.id;
+    trackRentHomeEvent("ViewContent", [property.id], property.details.title);
+  }, [property]);
   function openGallery(index = 0) {
     gallery.current?.showModal();
     const scroller = galleryScroll.current;
@@ -249,7 +263,7 @@ export function RentHomeSite({ propertyId, initialDates }: { propertyId?: number
   const quotedTotal = option?.totalMinor;
   const hasQuote = !!query && !loading && option && quotedTotal != null &&
     dates.checkIn === query.checkIn && dates.checkOut === query.checkOut && dates.guests === query.guests;
-  const allCards = query ? results : catalog;
+  const allCards = query ? results.map((entry) => ({ ...entry, fromMinor: catalog.find(({ id }) => id === entry.id)?.fromMinor ?? null })) : catalog;
   const cards = filter ? allCards.filter((item) => item.details.services.toLowerCase().includes(filter.toLowerCase())) : allCards;
   const queryString = query ? new URLSearchParams(query).toString() : "";
   const catalogHref = `/renthome${queryString ? `?${queryString}` : ""}#departamentos`;
@@ -266,15 +280,18 @@ export function RentHomeSite({ propertyId, initialDates }: { propertyId?: number
       setGroupsError(""); setError(""); setFilter(""); setGroupLimit(3); setQuoteLoading(true); setQuery({ ...dates });
     }} />;
   const reservationCard = property && <aside id="reserva-directa" aria-label="Reserva directa" className="min-w-0 scroll-mt-4 space-y-4 rounded-2xl border border-[var(--rh-line)] bg-white p-5 shadow-[0_12px_28px_#1027290e] lg:sticky lg:top-5">
-      <div>
-        <h2 className="text-2xl font-extrabold tabular-nums">{hasQuote ? money(quotedTotal) : "Reserva directa"}</h2>
-        <p className="mt-1 text-sm text-[var(--rh-muted)]">{hasQuote ? `Total por ${reservationNights(query.checkIn, query.checkOut)} noches` : "Consulta tus fechas para ver el precio total."}</p>
+      <div className="space-y-1">
+        {property.fromMinor != null && <p className="text-lg font-extrabold tabular-nums">Desde {money(property.fromMinor)}/noche</p>}
+        {hasQuote ? <>
+          <RentHomeTotal {...option} totalMinor={quotedTotal} />
+          <RentHomeNightlyBreakdown totalMinor={quotedTotal} nights={reservationNights(query.checkIn, query.checkOut)} />
+        </> : <p className="text-sm text-[var(--rh-muted)]">Consulta tus fechas para ver el precio total.</p>}
       </div>
       {hasQuote && <RentHomeStaySavings dates={query} savingsMinor={option.savingsMinor} />}
       {search}
       {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
       {!loading && query && !option && !error && <p role="status" className="text-sm text-[var(--rh-muted)]">No hay disponibilidad para las fechas y huéspedes seleccionados.</p>}
-      {hasQuote && <Link href={rentHomeBookingLink(query,[option.id])} className={button + " w-full"}>Reservar</Link>}
+      {hasQuote && <Link href={rentHomeBookingLink(query,[option.id])} onClick={() => trackRentHomeEvent("InitiateCheckout", [option.id], option.details.title, quotedTotal)} className={button + " w-full"}>Reservar</Link>}
       <p className="flex items-start gap-2 border-t border-[var(--rh-line)] pt-3 text-sm text-[var(--rh-muted)]"><MessageCircle size={17} className="mt-0.5 shrink-0 text-[var(--rh-brand)]" aria-hidden /> RentHome confirma tu solicitud por WhatsApp.</p>
   </aside>;
   return (
@@ -282,23 +299,16 @@ export function RentHomeSite({ propertyId, initialDates }: { propertyId?: number
       <a href="#renthome-main" className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:bg-white focus:p-3">Saltar al contenido</a>
       <header className="border-b border-[var(--rh-line)] bg-white">
         <div className="mx-auto flex max-w-[1400px] items-center justify-between gap-3 px-4 py-3 sm:px-8">
-          <Link href="/renthome" className="inline-flex shrink-0 items-center gap-2" aria-label="RentHome Departamentos, inicio">
-            <Image src="/brand/renthome-mark.png" alt="" width={44} height={44} unoptimized className="size-10 rounded-lg sm:size-11" />
-            <span className="flex flex-col">
-              <span className="text-[1.58rem] font-extrabold leading-none tracking-[-.04em]">Rent<span className="text-[#985313]">Home</span></span>
-              <span className="mt-1 text-[10px] font-extrabold uppercase tracking-[.13em] text-[var(--rh-muted)]">Departamentos</span>
-            </span>
-          </Link>
+          <RentHomeBrand />
           <nav aria-label="Navegación de RentHome" className="flex items-center gap-3 text-sm font-bold sm:gap-6">
             <Link href={catalogHref} className="hidden hover:underline sm:inline">Alojamientos</Link>
-            <a href="https://wa.me/59177175497" target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--rh-line)] px-3 text-[var(--rh-brand)] hover:bg-[var(--rh-tint)]"><MessageCircle size={17} aria-hidden /> WhatsApp</a>
+            <RentHomeWhatsAppLink>WhatsApp</RentHomeWhatsAppLink>
           </nav>
         </div>
       </header>
       <LaunchNotice />
       <p className="flex flex-wrap items-center justify-center gap-x-3 gap-y-0.5 bg-[var(--rh-promo)] px-4 py-3 text-center text-white">
         <strong className="inline-flex items-center gap-2 font-extrabold"><Tag size={17} aria-hidden /> {launchDiscount} por lanzamiento</strong>
-        <span className="text-sm">Incluido en los precios.</span>
       </p>
       <main id="renthome-main" className="mx-auto max-w-[1400px] px-4 pb-16 pt-4 sm:px-8 sm:pt-6">
         {!propertyId && <>
@@ -361,7 +371,7 @@ export function RentHomeSite({ propertyId, initialDates }: { propertyId?: number
             </dialog>
           </>}
           <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem] xl:gap-10">
-            <div className="min-w-0 space-y-6">
+            <div className="order-2 min-w-0 space-y-6 lg:order-none">
               <section className="border-b border-[var(--rh-line)] pb-6 pt-2 sm:pb-7">
                 <h2 className="text-xl font-extrabold">Departamento completo</h2>
                 <p className="mt-2 flex items-start gap-2 text-sm text-[var(--rh-muted)]"><Users size={17} className="mt-0.5 shrink-0" aria-hidden /><span>Hasta {property.details.capacity} huéspedes{property.details.layout && ` · ${property.details.layout}`}</span></p>
@@ -372,6 +382,16 @@ export function RentHomeSite({ propertyId, initialDates }: { propertyId?: number
                 <h2 className="mb-3 text-xl font-extrabold">Ubicación</h2>
                 <p className="flex items-start gap-2 text-[var(--rh-muted)]"><MapPin size={18} className="mt-0.5 shrink-0 text-[var(--rh-brand)]" aria-hidden />{rentHomePublicLocation(property.details)}</p>
                 {property.details.locationNotes && <p className="mt-3 whitespace-pre-line text-[var(--rh-muted)]">{property.details.locationNotes}</p>}
+                {property.approximateLocation && <div className="mt-4 space-y-3">
+                  <RentHomeResultsMap listings={[]} search="" zone={property.approximateLocation} />
+                  <dl className="grid gap-2 text-sm sm:grid-cols-3">
+                    {property.distances.map(({ label, km }) => <div key={label} className="rounded-lg bg-[var(--rh-tint)] px-3 py-2">
+                      <dt className="text-[var(--rh-muted)]">{label}</dt>
+                      <dd className="font-bold tabular-nums">{km.toLocaleString("es-BO", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} km</dd>
+                    </div>)}
+                  </dl>
+                  <p className="text-xs text-[var(--rh-muted)]">Distancias aproximadas en línea recta {property.mapLocation ? "desde la zona del alojamiento." : "desde Equipetrol."}</p>
+                </div>}
               </section>
               <section className="pb-4">
                 <h2 className="mb-3 text-xl font-extrabold">Antes de tu estadía</h2>
@@ -380,6 +400,7 @@ export function RentHomeSite({ propertyId, initialDates }: { propertyId?: number
                   <div><dt className="text-sm text-[var(--rh-muted)]">Salida hasta</dt><dd className="font-bold tabular-nums">{property.checkOutTime}</dd></div>
                 </dl>
                 {property.details.rules && <p className="mt-3 whitespace-pre-line text-[var(--rh-muted)]">{property.details.rules}</p>}
+                <div className="mt-4"><RentHomeConditions /></div>
               </section>
             </div>
             {reservationCard}
@@ -448,8 +469,9 @@ export function RentHomeSite({ propertyId, initialDates }: { propertyId?: number
                     </ul>
                     <RentHomeStaySavings dates={query} savingsMinor={group.savingsMinor} />
                     <div className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-[var(--rh-line)] pt-3">
-                      <p className="text-sm">Total <strong className="text-lg tabular-nums">{money(group.totalMinor)}</strong></p>
-                      {query && <Link className={button} href={rentHomeBookingLink(query,group.units.map((unit) => unit.propertyId))}>Reservar</Link>}
+                      <RentHomeTotal {...group} />
+                      {query && <Link className={button} href={rentHomeBookingLink(query,group.units.map((unit) => unit.propertyId))}
+                        onClick={() => trackRentHomeEvent("InitiateCheckout", group.units.map((unit) => unit.propertyId), group.units.map((unit) => unit.title).join(" · "), group.totalMinor)}>Reservar</Link>}
                     </div>
                   </article>
                 ))}
@@ -462,10 +484,11 @@ export function RentHomeSite({ propertyId, initialDates }: { propertyId?: number
               {groupsError && <p role="alert" className="text-sm text-red-800">{groupsError}</p>}
           </section>}
         </section>}
+        {!propertyId && <RentHomeReviews servedGuests={servedGuests} />}
       </main>
       <footer className="bg-[var(--rh-deep)] text-white"><div className="mx-auto flex max-w-[1400px] flex-wrap items-center justify-between gap-4 px-4 py-7 text-sm sm:px-8">
         <p><strong className="block text-base">RentHome Departamentos</strong><span className="text-[#c8dceb]">Santa Cruz de la Sierra, Bolivia</span></p>
-        <a href="https://wa.me/59177175497" target="_blank" rel="noreferrer" className="inline-flex min-h-10 items-center gap-2 font-bold text-[var(--rh-gold)] hover:underline"><MessageCircle size={17} aria-hidden /> Ayuda por WhatsApp</a>
+        <a href={rentHomeWhatsApp} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center gap-2 font-bold text-[var(--rh-gold)] hover:underline"><MessageCircle size={17} aria-hidden /> Ayuda por WhatsApp</a>
       </div></footer>
     </div>
   );

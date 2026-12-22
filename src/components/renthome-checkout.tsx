@@ -10,10 +10,13 @@ import { downloadRentHomeReceipt } from "@/lib/reservation-receipt";
 import { rentHomeDateLabel, type RentHomeDates } from "./renthome-search";
 import { RentHomeStaySavings } from "./renthome-stay-savings";
 import { RentHomePhoto } from "./renthome-photo";
+import { rentHomeMoney as format, rentHomeWhatsApp } from "@/lib/renthome-public";
+import { reservationNights } from "@/lib/reservation-dates";
+import { RentHomeBrand, RentHomeConditions, RentHomeNightlyBreakdown, RentHomeTotal, RentHomeWhatsAppLink } from "./renthome-booking-summary";
+import { trackRentHomeEvent } from "./renthome-pixel";
 
 const button = "inline-flex min-h-12 items-center justify-center gap-2 rounded-lg bg-[var(--rh-brand)] px-4 font-bold text-white hover:bg-[var(--rh-deep)] disabled:opacity-60";
 const input = "mt-1.5 block min-h-12 w-full rounded-lg border border-[var(--rh-line)] bg-[var(--rh-bg)] px-3 text-base";
-const format = (amount: number) => `Bs ${(amount / 100).toLocaleString("es-BO", { maximumFractionDigits: 2 })}`;
 let latestReceipt: string | null = null;
 
 function saveReceipt(receipt: RentHomeReceipt) {
@@ -24,7 +27,7 @@ function saveReceipt(receipt: RentHomeReceipt) {
 type Contact = { guestName: string; phone: string; displayPhone: string };
 
 export function RentHomeCheckout({ dates, units, building }: {
-  dates: RentHomeDates; units: (RentHomeGroupUnit & { photos: string[] })[]; building?: string;
+  dates: RentHomeDates; units: (RentHomeGroupUnit & { photos: string[]; rules: string })[]; building?: string;
 }) {
   const router = useRouter();
   const [sending, setSending] = useState(false);
@@ -35,6 +38,9 @@ export function RentHomeCheckout({ dates, units, building }: {
   const phoneDialog = useRef<HTMLDialogElement>(null);
   const phoneInput = useRef<HTMLInputElement>(null);
   const totalMinor = units.reduce((total, unit) => total + unit.totalMinor, 0);
+  const savingsMinor = units.reduce((sum, unit) => sum + unit.savingsMinor, 0);
+  const launchSavingsMinor = units.reduce((sum, unit) => sum + unit.launchSavingsMinor, 0);
+  const nights = reservationNights(dates.checkIn, dates.checkOut);
 
   async function submit(confirmedContact: Contact, confirmAnother = false) {
     if (inFlight.current) return;
@@ -62,6 +68,9 @@ export function RentHomeCheckout({ dates, units, building }: {
         stay: { ...dates, guestName: confirmedContact.guestName, propertyTitles: units.map((unit) => unit.title) },
       };
       accepted = true;
+      if (res.status === 201 && Number.isSafeInteger(data.totalMinor)) {
+        trackRentHomeEvent("Lead", units.map(({ propertyId }) => propertyId), units.map(({ title }) => title).join(" · "), data.totalMinor);
+      }
       saveReceipt(receipt);
       router.replace("/renthome/confirmacion");
     } catch (err) {
@@ -91,11 +100,19 @@ export function RentHomeCheckout({ dates, units, building }: {
     phoneDialog.current?.showModal();
   }
 
-  return <main className="mx-auto max-w-2xl px-4 pb-16 pt-7 sm:pt-12">
+  return <>
+    <header className="border-b border-[var(--rh-line)] bg-white">
+      <div className="mx-auto flex max-w-2xl flex-wrap items-center justify-between gap-2 px-4 py-3">
+        <RentHomeBrand />
+        <RentHomeWhatsAppLink>¿Dudas? Escríbenos por WhatsApp</RentHomeWhatsAppLink>
+      </div>
+    </header>
+  <main className="mx-auto max-w-2xl px-4 pb-16 pt-5 sm:pt-10">
     <Link href={rentHomeBackToResults(dates)} className="mb-6 inline-flex min-h-10 items-center gap-2 text-sm font-bold text-[var(--rh-brand)] hover:underline"><ArrowLeft size={16} aria-hidden /> Volver a las opciones</Link>
     <div className="space-y-6 rounded-2xl border border-[var(--rh-line)] bg-white p-5 sm:p-8">
       <div>
         <h1 className="text-3xl font-extrabold tracking-tight">Completa tu reserva</h1>
+        <p className="mt-2 text-sm font-bold text-[var(--rh-brand)]">Sin pago ahora · Te confirmamos por WhatsApp enseguida</p>
         <p className="mt-2 text-sm text-[var(--rh-muted)]">{rentHomeDateLabel(dates.checkIn)} al {rentHomeDateLabel(dates.checkOut)} · {dates.guests} {dates.guests === "1" ? "huésped" : "huéspedes"}{building && ` · ${building}`}</p>
       </div>
       <div className="rounded-xl bg-[var(--rh-tint)] px-4 py-2">
@@ -104,6 +121,7 @@ export function RentHomeCheckout({ dates, units, building }: {
             <div className="flex items-start justify-between gap-3">
               <span>{unit.title}</span><strong className="shrink-0 tabular-nums">{format(unit.totalMinor)}</strong>
             </div>
+            <RentHomeNightlyBreakdown totalMinor={unit.totalMinor} nights={nights} />
             {unit.photos.length > 0 && <div className="grid grid-cols-3 gap-2">
               {unit.photos.map((photo, index) => <RentHomePhoto key={photo} sizes="(max-width: 639px) 28vw, 176px"
                 src={`/api/renthome/photos/${unit.propertyId}/${photo}`} alt={`${unit.title}, foto ${index + 1}`} width={240} height={160}
@@ -111,8 +129,8 @@ export function RentHomeCheckout({ dates, units, building }: {
             </div>}
           </li>)}
         </ul>
-        <p className="flex justify-between gap-3 border-t border-[var(--rh-line)] py-2.5 font-extrabold">Total de la estadía <span className="tabular-nums">{format(totalMinor)}</span></p>
-        <RentHomeStaySavings dates={dates} savingsMinor={units.reduce((sum, unit) => sum + unit.savingsMinor, 0)} />
+        <div className="border-t border-[var(--rh-line)] py-2.5"><RentHomeTotal totalMinor={totalMinor} savingsMinor={savingsMinor} launchSavingsMinor={launchSavingsMinor} /></div>
+        <RentHomeStaySavings dates={dates} savingsMinor={savingsMinor} />
       </div>
       <form onSubmit={handleSubmit} onInput={() => { setWarning(""); setError(""); }} className="space-y-4">
         <label className="block text-sm font-bold">Nombre completo<input className={input} name="guestName" autoComplete="name" minLength={2} maxLength={120} required disabled={sending} /></label>
@@ -135,9 +153,16 @@ export function RentHomeCheckout({ dates, units, building }: {
           <button type="button" className={button} onClick={() => { phoneDialog.current?.close(); if (contact) void submit(contact); }}>Confirmar y enviar</button>
         </div>
       </dialog>
-      <p className="text-sm text-[var(--rh-muted)]">RentHome confirma la disponibilidad final por WhatsApp.</p>
+      <section className="space-y-3 border-t border-[var(--rh-line)] pt-4">
+        <h2 className="font-extrabold">Condiciones de la reserva</h2>
+        <RentHomeConditions />
+        {units.filter(({ rules }) => rules).map(({ propertyId, title, rules }) => <details key={propertyId} className="text-sm text-[var(--rh-muted)]">
+          <summary className="cursor-pointer font-bold text-[var(--rh-ink)]">Reglas de {title}</summary>
+          <p className="mt-2 whitespace-pre-line">{rules}</p>
+        </details>)}
+      </section>
     </div>
-  </main>;
+  </main></>;
 }
 
 const subscribe = () => () => {};
@@ -150,8 +175,10 @@ function parseReceipt(stored: string | null | undefined): RentHomeReceipt | null
   if (!stored) return null;
   try {
     const parsed = JSON.parse(stored);
-    return typeof parsed?.code === "string" && typeof parsed.whatsapp === "string" &&
-      parsed.whatsapp.startsWith("https://wa.me/") ? parsed : null;
+    if (typeof parsed?.code !== "string" || typeof parsed.whatsapp !== "string") return null;
+    const url = new URL(parsed.whatsapp);
+    if (url.origin !== "https://wa.me") return null;
+    return { ...parsed, whatsapp: rentHomeWhatsApp + url.search };
   } catch { return null; }
 }
 

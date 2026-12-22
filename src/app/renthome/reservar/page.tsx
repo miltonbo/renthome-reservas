@@ -26,10 +26,11 @@ export default async function RentHomeCheckoutPage({ searchParams }: {
     const units = group?.units ?? (ids.length === 1 && single?.totalMinor != null
       ? [{
         propertyId: single.id, title: single.details.title, building: "", guests: query.guests!,
-        ...rentHomeStayForGuests(single.totalMinor, single.savingsMinor, query.guests!),
+        ...rentHomeStayForGuests(single.totalMinor, single.savingsMinor, query.guests!, single.launchSavingsMinor),
       }] : []);
     if (units.length) return <RentHomeCheckout dates={dates} units={units.map((unit) => ({
       ...unit, photos: matches.find((match) => match.id === unit.propertyId)?.photos.slice(0, 3) ?? [],
+      rules: matches.find((match) => match.id === unit.propertyId)?.details.rules || "",
     }))} building={group?.building} />;
     return <Unavailable href={rentHomeBackToResults(dates)} />;
   }

@@ -33,10 +33,24 @@ export function rentHomePublicMapLocation(building: string): [number, number] | 
   return [Number(point[0].toFixed(4)), Number(point[1].toFixed(4))];
 }
 
+const landmarks: { label: string; point: Coordinates }[] = [
+  { label: "Ventura Mall", point: [-17.7543, -63.1994] },
+  { label: "Aeropuerto Viru Viru", point: [-17.6461, -63.1378] },
+  { label: "Centro (Plaza 24 de Septiembre)", point: [-17.7833, -63.1821] },
+];
+
+export function rentHomeLandmarkDistances(location: Coordinates) {
+  return landmarks.map(({ label, point }) => ({ label, km: Math.round(rentHomeDistanceMeters(location, point) / 100) / 10 }));
+}
+
 export function rentHomeBuildingDistance(first: string, second: string): number | null {
   const a = buildingPoint(first);
   const b = buildingPoint(second);
   if (!a || !b) return null;
+  return rentHomeDistanceMeters(a, b);
+}
+
+export function rentHomeDistanceMeters(a: Coordinates, b: Coordinates): number {
   const radians = Math.PI / 180;
   const haversine = Math.sin((b[0] - a[0]) * radians / 2) ** 2 +
     Math.cos(a[0] * radians) * Math.cos(b[0] * radians) * Math.sin((b[1] - a[1]) * radians / 2) ** 2;

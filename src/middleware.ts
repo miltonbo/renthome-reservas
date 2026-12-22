@@ -123,7 +123,7 @@ function logRequest(
 }
 
 // Security headers applied to every response
-function withSecurityHeaders(response: NextResponse): NextResponse {
+function withSecurityHeaders(response: NextResponse, rentHome = false): NextResponse {
   response.headers.set("X-Frame-Options", "DENY");
   response.headers.set("X-Content-Type-Options", "nosniff");
   response.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
@@ -136,7 +136,7 @@ function withSecurityHeaders(response: NextResponse): NextResponse {
     "Content-Security-Policy",
     [
       "default-src 'self'",
-      "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://accounts.google.com",
+      "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://accounts.google.com" + (rentHome ? " https://connect.facebook.net" : ""),
       "style-src 'self' 'unsafe-inline' fonts.googleapis.com https://accounts.google.com",
       "font-src 'self' data: fonts.gstatic.com",
       "img-src 'self' data: blob: https:",
@@ -248,6 +248,7 @@ export async function middleware(request: NextRequest) {
   if (pathname === "/" || pathname === "/api/renthome" || PUBLIC_PATHS.some((p) => pathname.startsWith(p))) {
     const r = withSecurityHeaders(
       NextResponse.next({ request: { headers: i18nHeaders } }),
+      pathname === "/renthome" || pathname.startsWith("/renthome/"),
     );
     // Default-locale /login?next=… and /signup?next=… (the prefixed
     // /de/login?next=… etc. are handled in the locale-rewrite branch
