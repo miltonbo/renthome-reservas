@@ -1,7 +1,17 @@
 const damageDayMs = 86_400_000;
 export const maxDamageUploadBytes = 18 * 1024 * 1024;
-export const damagePaymentOptions = { pending: "Pendiente", paid: "Pagado por el huésped", waived: "No corresponde cobrar" } as const;
-export const damageRepairOptions = { pending: "Pendiente", repaired: "Reparado", waived: "No requiere reparación" } as const;
+export const damagePaymentOptions = {
+  pending: "Pendiente",
+  paid: "Pagado por el huésped",
+  waived: "No corresponde cobrar",
+  absorbed: "Nosotros asumimos el daño",
+} as const;
+export const damageRepairOptions = {
+  pending: "Pendiente",
+  repaired: "Reparado",
+  waived: "No requiere reparación",
+  irreparable: "No se puede reparar",
+} as const;
 export const damageStatuses = { reported: "Reportado", in_progress: "En curso", resolved: "Resuelto" } as const;
 
 export function damageAge(incidentDate: string, today: string) {
