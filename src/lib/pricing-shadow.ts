@@ -135,6 +135,7 @@ export function marketEventImpactBps(
 
 type ShadowPricingOptions = {
   propertyIds: number[];
+  availabilityPropertyIds?: number[];
   startDate?: string;
   days?: number;
 };
@@ -150,13 +151,15 @@ async function calculateShadowPrices(options: ShadowPricingOptions) {
   const days = Math.max(1, Math.min(365, Math.trunc(options.days ?? 90)));
   if (options.propertyIds.length === 0) return { properties: 0, dates: 0, recommendations: 0, needsReview: 0 };
 
+  const requestedIds = new Set(options.propertyIds);
+  const availabilityIds = [...new Set([...requestedIds, ...(options.availabilityPropertyIds ?? [])])];
   const endExclusive = addDays(startDate, days);
   const endInclusive = addDays(endExclusive, -1);
   const occupancyLookupStart = addDays(startDate, -1);
   const occupancyLookupEndExclusive = addDays(endExclusive, 1);
   const [policies, promotions, reservations, calendarEvents, marketEvents, exchangeRate, eventCalibrations, properties, strategy, learningAdjustments] = await Promise.all([
     prisma.pricingPolicy.findMany({
-      where: { propertyId: { in: options.propertyIds }, isActive: true },
+      where: { propertyId: { in: availabilityIds }, isActive: true },
       orderBy: [{ propertyId: "asc" }, { channel: "asc" }],
     }),
     prisma.promotionPolicy.findMany({
@@ -164,7 +167,7 @@ async function calculateShadowPrices(options: ShadowPricingOptions) {
     }),
     prisma.reservation.findMany({
       where: {
-        propertyId: { in: options.propertyIds },
+        propertyId: { in: availabilityIds },
         status: "confirmed",
         checkIn: { lt: new Date(`${occupancyLookupEndExclusive}T00:00:00.000Z`) },
         checkOut: { gt: new Date(`${occupancyLookupStart}T00:00:00.000Z`) },
@@ -173,7 +176,7 @@ async function calculateShadowPrices(options: ShadowPricingOptions) {
     }),
     prisma.calendarEvent.findMany({
       where: {
-        propertyId: { in: options.propertyIds },
+        propertyId: { in: availabilityIds },
         platform: { not: "booking" },
         startDate: { lte: addDays(endInclusive, 1) },
         endDate: { gt: occupancyLookupStart },
@@ -187,7 +190,7 @@ async function calculateShadowPrices(options: ShadowPricingOptions) {
     getOfficialExchangeRate(),
     getPricingHistoricalCalibration(),
     prisma.property.findMany({
-      where: { id: { in: options.propertyIds }, isPaused: false, financialModel: { not: "parking" } },
+      where: { id: { in: availabilityIds }, isPaused: false, financialModel: { not: "parking" } },
       select: { id: true, name: true, userId: true, pricingProfile: true },
     }),
     getPricingStrategyConfig(),
@@ -195,6 +198,7 @@ async function calculateShadowPrices(options: ShadowPricingOptions) {
   ]);
 
   const policyPropertyIds = Array.from(new Set(policies.map((policy) => policy.propertyId)));
+  const pricedPropertyIds = policyPropertyIds.filter((id) => requestedIds.has(id));
   const rentHomeId = rentHomeOwner();
   const rentHomePropertyIds = new Set(properties.filter((property) => property.userId === rentHomeId).map((property) => property.id));
   const rentHomePortfolio = policyPropertyIds.filter((propertyId) => rentHomePropertyIds.has(propertyId));
@@ -280,7 +284,7 @@ async function calculateShadowPrices(options: ShadowPricingOptions) {
       }
       return total > 0 ? available / total : 0;
     };
-    for (const propertyId of policyPropertyIds) {
+    for (const propertyId of pricedPropertyIds) {
       const propertyPolicies = policyMap.get(propertyId) || [];
       const knowledge = knowledgeMap.get(propertyId);
       const isRentHome = rentHomePropertyIds.has(propertyId);
@@ -422,7 +426,7 @@ async function calculateShadowPrices(options: ShadowPricingOptions) {
   const storedDecisions = await persistPricingRecommendations(decisionCandidates);
 
   return {
-    properties: policyPropertyIds.length,
+    properties: pricedPropertyIds.length,
     dates: days,
     recommendations,
     needsReview,

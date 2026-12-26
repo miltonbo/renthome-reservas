@@ -7,7 +7,7 @@ export const SKY_TOWER_DIRECT = {
   standard: { min: 33_000, max: 50_000, target: 42_000 },
   single: { min: 45_000, max: 60_000 },
 };
-const skyTowerNames = new Set(["Sky Tower 1003", "Sky Tower 1103", "Sky Tower 1106", "Sky Tower 1206"]);
+const skyTowerNames = new Set(["Sky Tower 906", "Sky Tower 1003", "Sky Tower 1103", "Sky Tower 1106", "Sky Tower 1206"]);
 
 export function isSkyTowerDirect(name: string, channel: string, isRentHome: boolean) {
   return isRentHome && channel === "direct" && skyTowerNames.has(name);
