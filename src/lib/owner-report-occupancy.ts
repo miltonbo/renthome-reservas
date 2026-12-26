@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { ownerLodgingPaidInBobMinor } from "@/lib/owner-report-lodging";
 import { monthOffset, ownerOccupancy, reportDate } from "@/lib/owner-report";
 
 export async function loadOwnerOccupancy(propertyId: number, from: string, toExclusive: string, exchangeRate: number, today: string) {
@@ -10,7 +11,12 @@ export async function loadOwnerOccupancy(propertyId: number, from: string, toExc
   const [reservations, events, blocks, earliest] = await Promise.all([
     prisma.reservation.findMany({
       where: { propertyId, status: "confirmed", checkIn: { lt: endDate }, checkOut: { gt: fromDate } },
-      select: { checkIn: true, checkOut: true, priceCurrency: true, totalPrice: true, nightlyPrice: true, ownerReportRate: { select: { nightlyMinor: true, currency: true } } },
+      select: {
+        checkIn: true, checkOut: true, priceCurrency: true, totalPrice: true, nightlyPrice: true,
+        guaranteeAmount: true, settledManuallyAt: true,
+        moneyMovements: { select: { id: true, type: true, amountMinor: true, currency: true, occurredAt: true } },
+        ownerReportRate: { select: { nightlyMinor: true, currency: true } },
+      },
     }),
     prisma.calendarEvent.findMany({
       where: { propertyId, startDate: { lt: occupancyEnd }, endDate: { gt: firstMonth }, platform: { not: "booking" } },
@@ -23,7 +29,15 @@ export async function loadOwnerOccupancy(propertyId: number, from: string, toExc
     }),
   ]);
   const source = {
-    rentals: reservations.map((reservation) => ({ ...reservation, checkIn: reportDate(reservation.checkIn), checkOut: reportDate(reservation.checkOut) })),
+    rentals: reservations.map((reservation) => {
+      const paidBobMinor = ownerLodgingPaidInBobMinor(reservation);
+      return {
+        checkIn: reportDate(reservation.checkIn), checkOut: reportDate(reservation.checkOut),
+        priceCurrency: paidBobMinor == null ? reservation.priceCurrency : "BOB",
+        totalPrice: paidBobMinor == null ? reservation.totalPrice : paidBobMinor / 100,
+        nightlyPrice: reservation.nightlyPrice, ownerReportRate: reservation.ownerReportRate,
+      };
+    }),
     events, blocks,
   };
   const dates = [

@@ -3,6 +3,7 @@ import { getSession } from "@/lib/auth";
 import { canManageProperty } from "@/lib/ownership";
 import { prisma } from "@/lib/prisma";
 import { reportDate } from "@/lib/owner-report";
+import { ownerLodgingPaidInBobMinor } from "@/lib/owner-report-lodging";
 
 const idIsValid = (id: number) => Number.isSafeInteger(id) && id > 0;
 const date = (text: string | null) => {
@@ -35,10 +36,17 @@ export async function GET(request: NextRequest) {
   if (scope.error) return scope.error;
   const rows = await prisma.reservation.findMany({
     where: scope.where, orderBy: [{ checkIn: "asc" }, { id: "asc" }],
-    select: { id: true, name: true, platform: true, checkIn: true, checkOut: true, nightlyPrice: true, totalPrice: true, priceCurrency: true, ownerReportRate: { select: { nightlyMinor: true, currency: true } } },
+    select: {
+      id: true, name: true, platform: true, checkIn: true, checkOut: true, nightlyPrice: true,
+      totalPrice: true, priceCurrency: true, guaranteeAmount: true, settledManuallyAt: true,
+      moneyMovements: { select: { id: true, type: true, amountMinor: true, currency: true, occurredAt: true } },
+      ownerReportRate: { select: { nightlyMinor: true, currency: true } },
+    },
   });
   return NextResponse.json({ property: scope.property.name, reservations: rows.map((row) => ({
-    ...row, checkIn: reportDate(row.checkIn), checkOut: reportDate(row.checkOut),
+    id: row.id, name: row.name, platform: row.platform, checkIn: reportDate(row.checkIn), checkOut: reportDate(row.checkOut),
+    nightlyPrice: row.nightlyPrice, totalPrice: row.totalPrice, priceCurrency: row.priceCurrency,
+    lodgingPaidBobMinor: ownerLodgingPaidInBobMinor(row), ownerReportRate: row.ownerReportRate,
     nights: Math.max(0, Math.round((+row.checkOut - +row.checkIn) / 86_400_000)),
   })) }, { headers: noStore });
 }

@@ -7,6 +7,7 @@ import { bookingCommission, bookingCommissionLiability, financialAllocations, mo
 import { loadAdministrationCheckouts } from "@/lib/administration";
 import { groupClosedDateOverrides } from "@/lib/date-overrides";
 import { ownerName, ownerReportBasis, ownerReservationAmounts, roundReportMoney } from "@/lib/owner-report";
+import { ownerLodgingPaidInBobMinor } from "@/lib/owner-report-lodging";
 import { loadOwnerOccupancy } from "@/lib/owner-report-occupancy";
 import { rentHomeBuilding } from "@/lib/renthome-buildings";
 
@@ -499,9 +500,13 @@ export async function GET(request: NextRequest) {
       where: { reservationId: { in: propertyReservations.map(({ id }) => id) } },
     }) : [];
     const rateById = new Map(rates.map((rate) => [rate.reservationId, rate]));
-    const ownerRows = propertyReservations.map((reservation) => ({
-      ...reservation, ...ownerReportBasis(reservation, rateById.get(reservation.id)),
-    }));
+    const paidLodgingById = new Map(reportReservations.filter((row) => row.propertyId === property.id)
+      .map((row) => [row.id, ownerLodgingPaidInBobMinor(row)]));
+    const ownerRows = propertyReservations.map((reservation) => {
+      const paidBobMinor = paidLodgingById.get(reservation.id);
+      const lodging = paidBobMinor == null ? reservation : { ...reservation, lodgingAmount: paidBobMinor / 100, lodgingCurrency: "BOB" };
+      return { ...reservation, ...ownerReportBasis(lodging, rateById.get(reservation.id)) };
+    });
 
     if (format !== "administration") {
       if (!requestedPropertyId) return NextResponse.json({ error: "Selecciona el departamento del propietario." }, { status: 400 });

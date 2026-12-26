@@ -13,6 +13,7 @@ type ReviewRow = {
   nightlyPrice: number | null;
   totalPrice: number | null;
   priceCurrency: string;
+  lodgingPaidBobMinor: number | null;
   ownerReportRate: DeclaredOwnerRate | null;
 };
 
@@ -23,7 +24,7 @@ const secondary = `${button} border border-[var(--line-2)] text-[var(--ink-2)] h
 const primary = `${button} bg-[var(--brand-navy)] text-white`;
 const rateText = (rate: DeclaredOwnerRate | null) => rate ? String(rate.nightlyMinor / 100) : "";
 const rateCurrency = (row?: ReviewRow): "BOB" | "USD" =>
-  (row?.ownerReportRate?.currency ?? row?.priceCurrency) === "USD" ? "USD" : "BOB";
+  (row?.ownerReportRate?.currency ?? (row?.lodgingPaidBobMinor != null ? "BOB" : row?.priceCurrency)) === "USD" ? "USD" : "BOB";
 
 function Field({ label, value }: { label: string; value: string | number }) {
   return <div><dt className="text-xs text-[var(--ink-3)]">{label}</dt><dd className="mt-1 break-words text-sm font-semibold">{value}</dd></div>;
@@ -97,8 +98,12 @@ export function OwnerRateReview({ query, property, onClose, onComplete }: {
     setCurrency(rateCurrency(updated[next]));
   }
 
-  const originalNightly = row ? (row.nightlyPrice ?? (row.totalPrice != null && row.nights ? row.totalPrice / row.nights : null)) : null;
-  const summaryAmount = row ? (nightlyMinor === null ? row.totalPrice : nightlyMinor * row.nights / 100) : null;
+  const paidBobMinor = row?.lodgingPaidBobMinor;
+  const baselineTotal = paidBobMinor == null ? row?.totalPrice ?? null : paidBobMinor / 100;
+  const baselineCurrency = paidBobMinor == null ? row?.priceCurrency ?? "BOB" : "BOB";
+  const averageNightly = row?.nights && baselineTotal != null ? baselineTotal / row.nights : null;
+  const baselineNightly = paidBobMinor == null ? row?.nightlyPrice ?? averageNightly : averageNightly;
+  const summaryAmount = nightlyMinor === null ? baselineTotal : nightlyMinor * (row?.nights ?? 0) / 100;
 
   return <dialog ref={dialog} onCancel={(event) => { event.preventDefault(); if (!saving) onClose(); }}
     aria-labelledby="owner-rate-title"
@@ -118,14 +123,14 @@ export function OwnerRateReview({ query, property, onClose, onComplete }: {
           <dl className="grid grid-cols-3 gap-2"><Field label="Ingreso" value={date(row.checkIn)} /><Field label="Salida" value={date(row.checkOut)} /><Field label="Noches" value={row.nights} /></dl>
         </section>
         <section className="rounded-xl border border-[var(--line)] bg-[var(--bg-2)] p-3">
-          <h4 className="mb-2 text-xs font-semibold uppercase text-[var(--ink-3)]">Importes de la reserva</h4>
-          <dl className="grid grid-cols-2 gap-3"><Field label="Precio por noche" value={originalNightly == null ? "Sin precio" : reportMoney(originalNightly, row.priceCurrency)} /><Field label="Hospedaje total" value={row.totalPrice == null ? "Sin precio" : reportMoney(row.totalPrice, row.priceCurrency)} /></dl>
+          <h4 className="mb-2 text-xs font-semibold uppercase text-[var(--ink-3)]">{paidBobMinor == null ? "Importes de la reserva" : "Hospedaje cobrado en bolivianos"}</h4>
+          <dl className="grid grid-cols-2 gap-3"><Field label="Precio por noche" value={baselineNightly == null ? "Sin precio" : reportMoney(baselineNightly, baselineCurrency)} /><Field label="Hospedaje total" value={baselineTotal == null ? "Sin precio" : reportMoney(baselineTotal, baselineCurrency)} /></dl>
         </section>
         <label className="block text-sm font-semibold" htmlFor="owner-declared-rate">Precio por noche declarado</label>
         <div className="-mt-2 flex items-center gap-3 rounded-lg border border-[var(--line-2)] px-3 focus-within:border-[var(--brand-navy)]">
           <input id="owner-declared-rate" key={row.id} autoFocus inputMode="decimal" disabled={saving} value={input}
             onChange={(event) => { setInput(event.target.value); setError(""); }} aria-describedby="declared-rate-help"
-            placeholder={originalNightly == null || currency !== row.priceCurrency ? "" : originalNightly.toLocaleString("es-BO", { maximumFractionDigits: 2 })}
+            placeholder={baselineNightly == null || currency !== baselineCurrency ? "" : baselineNightly.toLocaleString("es-BO", { maximumFractionDigits: 2 })}
             className="h-11 min-w-0 flex-1 bg-transparent outline-none" />
           <select aria-label="Moneda de la tarifa declarada" disabled={saving} value={currency}
             onChange={(event) => setCurrency(event.target.value === "USD" ? "USD" : "BOB")}
@@ -134,9 +139,9 @@ export function OwnerRateReview({ query, property, onClose, onComplete }: {
             <option value="USD">USD</option>
           </select>
         </div>
-        <p id="declared-rate-help" className="-mt-2 text-xs text-[var(--ink-3)]">Ingresa el monto en la moneda elegida. Si dejas el campo vacío, el reporte usa los importes originales. Los cambios se guardan al pasar de reserva.</p>
+        <p id="declared-rate-help" className="-mt-2 text-xs text-[var(--ink-3)]">Ingresa el monto en la moneda elegida. Si dejas el campo vacío, el reporte usa {paidBobMinor == null ? "los importes originales" : "el hospedaje cobrado en bolivianos"}. Los cambios se guardan al pasar de reserva.</p>
         <div className="flex flex-wrap items-baseline justify-between gap-2 rounded-xl bg-[var(--brand-orange-soft)] p-3 text-sm">
-          <span>Hospedaje para el reporte</span><strong>{!valid || summaryAmount == null ? "—" : reportMoney(summaryAmount, nightlyMinor === null ? row.priceCurrency : currency)}</strong>
+          <span>Hospedaje para el reporte</span><strong>{!valid || summaryAmount == null ? "—" : reportMoney(summaryAmount, nightlyMinor === null ? baselineCurrency : currency)}</strong>
         </div>
       </div>}
       {error && <p role="alert" className="mt-4 text-sm text-red-600">{error}</p>}
