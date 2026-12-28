@@ -545,8 +545,11 @@ function AppContent({
     );
   };
 
+  const masterDashboard = activeView === "dashboard" && !selectedPropertyId;
+  const damagePanel = <DamageReportsPanel administrator visible={activeView === "damage"} onAccess={setDamageAvailable} />;
+
   return (
-    <div className="editorial flex h-screen flex-col overflow-hidden bg-[var(--bg)]">
+    <div className="editorial flex h-dvh flex-col overflow-hidden bg-[var(--bg)]">
       <AnnouncementBanner />
       <TopBar
         properties={properties}
@@ -566,7 +569,7 @@ function AppContent({
       <SyncAlertsBanner />
       {activeView === "booking" && <div className="px-3 pt-3 sm:px-6 lg:px-8"><RentHomePushControl /></div>}
       <main
-        className={`min-h-0 flex-1 px-3 pb-3 sm:px-6 sm:pb-6 lg:px-8 lg:pb-8 ${activeView === "dashboard" && !selectedPropertyId ? "overflow-hidden" : "overflow-y-auto"}`}
+        className={`min-h-0 flex-1 px-3 pb-3 sm:px-6 sm:pb-6 lg:px-8 lg:pb-8 ${masterDashboard ? "overflow-hidden" : "overflow-y-auto"}`}
         style={{ scrollbarGutter: "stable" }}
       >
         {loadingProperties && properties.length === 0 ? (
@@ -577,9 +580,11 @@ function AppContent({
           /* The calendar's frozen header pins to top:0 of <main>, so
              <main> must have NO top padding for that view. Every other
              view gets the standard top breathing room here. */
-          <div className={`${activeView === "dashboard" && !selectedPropertyId ? "h-full min-h-0" : ""} ${activeView === "calendar" ? "" : "pt-3 sm:pt-6 lg:pt-8"}`}>
-            <DamageReportsPanel administrator visible={activeView === "damage"} onAccess={setDamageAvailable} onOpen={() => navigate({ property: null, reservation: null, view: "damage" })} />
-            {renderContent()}
+          <div className={`${masterDashboard ? "flex h-full min-h-0 flex-col" : ""} ${activeView === "calendar" ? "" : "pt-3 sm:pt-6 lg:pt-8"}`}>
+            {masterDashboard ? <>
+              <div className="max-h-[35dvh] shrink-0 overflow-y-auto">{damagePanel}</div>
+              <div className="min-h-0 flex-1">{renderContent()}</div>
+            </> : <>{damagePanel}{renderContent()}</>}
           </div>
         )}
       </main>

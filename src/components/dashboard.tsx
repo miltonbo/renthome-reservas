@@ -2,13 +2,12 @@
 
 import { useState, useEffect, useCallback, useMemo } from "react";
 import Link from "next/link";
-import { ChevronDown } from "lucide-react";
+import { Check, ChevronDown } from "lucide-react";
 import { DateSlider } from "@/components/date-slider";
 import { CleaningSchedule, type CleanerAssignmentInfo } from "@/components/cleaning-schedule";
 import { DashboardOnboarding } from "@/components/dashboard-onboarding";
 import { MasterCalendar, type MasterCalendarStay } from "@/components/master-calendar";
 import { StayTimeDialog, type StayTimeTarget } from "@/components/stay-time-editor";
-import { CalendarCheckoutButton } from "@/components/calendar-checkout-button";
 import { BookingAlertsPanel, type BookingAlert } from "@/components/booking-alerts-panel";
 import { RentHomeStaffPanel } from "@/components/renthome-staff-panel";
 import { ReservationFormDialog, ReservationFormTotal, reservationFieldControl, reservationFieldLabel } from "@/components/reservation-form-dialog";
@@ -17,7 +16,7 @@ import type { Locale } from "@/lib/i18n/translations";
 import type { Property, Reservation, CalendarLink, DateOverride } from "@/lib/types";
 import { isAdvisoryBookingEvent, isAvailabilityBlockEvent } from "@/lib/calendar-event-kind";
 import { isMethodCurrencyValid, isPaymentMethod, movementReceiver as recordedMovementReceiver, PAYMENT_METHODS, PAYMENT_METHOD_LABELS, type PaymentMethod, VRBO_PAYOUT_RECEIVER, segmentChargeStatus, USD_SETTLEMENT_TOLERANCE_BOB, usdReservationSettlementCheck } from "@/lib/finance";
-import { downloadReservationReceipt } from "@/lib/reservation-receipt";
+import { downloadReservationReceipt, formatReservationPaymentSummary } from "@/lib/reservation-receipt";
 import { PaymentReceiptButton } from "@/components/payment-receipt-button";
 import { groupContinuousClosedDateOverrides } from "@/lib/date-overrides";
 import { useOfficialExchangeRate } from "@/lib/use-official-exchange-rate";
@@ -25,6 +24,30 @@ import { reservationNights } from "@/lib/reservation-dates";
 import { sameRentHomeBuilding } from "@/lib/renthome-buildings";
 import { ParkingStayPicker } from "@/components/parking-stay-picker";
 import { parkingStayGuestName, parkingStayReference, type ParkingStayOption } from "@/lib/parking-stay";
+
+function CopyPaymentSummaryButton({ text }: { text: string }) {
+  const [status, setStatus] = useState<"idle" | "copied" | "error">("idle");
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      setStatus("copied");
+    } catch {
+      setStatus("error");
+    }
+  }
+
+  return <>
+    <button type="button" onClick={copy} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--brand-orange)] px-3 py-2 text-sm font-semibold text-[var(--brand-orange)] hover:bg-[var(--brand-orange-soft)]">
+      Copiar resumen de pagos
+      {status === "copied" && <Check size={16} aria-hidden="true" />}
+    </button>
+    <span role="status" className={status === "error" ? "self-center text-xs text-[var(--ink-2)]" : "sr-only"}>
+      {status === "copied" && "Resumen de pagos copiado."}
+      {status === "error" && "No se pudo copiar el resumen."}
+    </span>
+  </>;
+}
 
 interface CopyShape {
   dateLocale: string;
@@ -2498,13 +2521,6 @@ export function Dashboard({
                 <div className="font-medium">Airbnb · {linkedCalendarProperty.name}</div>
               </div>}
 
-              {!inspectedParking && <div className="col-span-2 flex flex-wrap items-center gap-2">
-                <button type="button" aria-haspopup="dialog" onClick={() => openTimeEditor({ propertyId: inspectedContext.property.id, reservationId: inspectedContext.selected.id })}
-                  className="min-h-11 rounded-lg border border-[var(--line-2)] px-3 text-sm font-semibold hover:bg-[var(--bg-3)]">Modificar horarios</button>
-                <CalendarCheckoutButton key={inspectedContext.selected.id} propertyId={inspectedContext.property.id}
-                  date={reservationDateKey(inspectedContext.selected.checkOut)} stay={{ reservationId: inspectedContext.selected.id }} />
-              </div>}
-
               <section className="col-span-2 rounded-xl border border-[var(--line)] bg-[var(--bg)] p-3" aria-labelledby="reservation-amounts-heading">
                 <h3 id="reservation-amounts-heading" className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-[var(--ink-4)]">Importes de la reserva</h3>
                 <div className="grid grid-cols-3 gap-x-2">
@@ -2587,6 +2603,18 @@ export function Dashboard({
                 currency={inspectedContext.selected.priceCurrency || "BOB"}
                 buttonClassName="rounded-lg border border-[var(--brand-orange)] px-3 py-2 text-sm font-semibold text-[var(--brand-orange)] hover:bg-[var(--brand-orange-soft)]"
               />
+              <CopyPaymentSummaryButton key={inspectedContext.selected.id} text={formatReservationPaymentSummary({
+                guestName: inspectedContext.selected.name,
+                nights: inspectedContext.selectedNights,
+                nightlyPrice: inspectedContext.selectedNightlyPrice,
+                totalPrice: inspectedContext.selected.totalPrice,
+                currency: inspectedContext.selected.priceCurrency ?? "BOB",
+                guaranteeAmount: inspectedContext.selected.guaranteeAmount,
+                guaranteeCurrency: inspectedContext.selected.guaranteeCurrency ?? "BOB",
+                isExtension: Boolean(inspectedContext.selected.extensionOfId),
+                isParking: inspectedParking,
+                financials: inspectedContext.selectedFinancials,
+              })} />
               <button type="button" onClick={() => {
                 setInspectedReservationId(null);
                 onSelectReservation(inspectedContext.selected.id);
@@ -2621,12 +2649,6 @@ export function Dashboard({
                 <div className="col-span-2"><dt className="text-xs text-[var(--ink-4)]">Duración</dt><dd className="mt-1 font-medium">{nights} {nights === 1 ? "noche" : "noches"}</dd></div>
                 {isManualBlock && <div className="col-span-2"><dt className="text-xs text-[var(--ink-4)]">Motivo</dt><dd className="mt-1 whitespace-pre-wrap rounded-lg bg-[var(--bg-2)] p-3 font-medium text-[var(--ink-2)]">{stay.blockReason || "Sin motivo especificado"}</dd></div>}
               </dl>
-              {!isBlock && stay.uid && <div className="mt-4 flex flex-wrap items-center gap-2">
-                <button type="button" aria-haspopup="dialog" onClick={() => openTimeEditor({ propertyId: inspectedImportedStay.propertyId, platform: stay.platform, uid: stay.uid! })}
-                  className="min-h-11 rounded-lg border border-[var(--line-2)] px-3 text-sm font-semibold hover:bg-[var(--bg-3)]">Modificar horarios</button>
-                <CalendarCheckoutButton key={stay.uid} propertyId={inspectedImportedStay.propertyId} date={toLocalDateStr(stay.end)}
-                  stay={{ platform: stay.platform, uid: stay.uid }} />
-              </div>}
               {!isManualBlock && <p className="mt-5 rounded-lg bg-[var(--bg-2)] p-3 text-xs text-[var(--ink-3)]">La información importada por iCal no incluye datos personales, precios ni detalles del huésped.</p>}
               {!isBlock && (stay.platform === "airbnb" || stay.platform === "vrbo") && <div className="mt-4 rounded-xl border border-[var(--brand-orange)]/30 bg-[var(--brand-orange-soft)] p-3">
                 <div className="text-sm font-semibold text-[var(--ink)]">Completar datos de {platformDisplayName(stay.platform)}</div>

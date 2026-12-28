@@ -1,4 +1,5 @@
 import type { RentHomeReceipt } from "@/lib/renthome-booking-links";
+import type { MoneyCurrency, segmentChargeStatus } from "@/lib/finance";
 
 export interface ReservationReceiptData {
   guestName: string;
@@ -29,6 +30,49 @@ function dateLabel(value: string) {
 
 function money(value: number, currency: "BOB" | "USD") {
   return `${currency === "USD" ? "USD" : "Bs"} ${new Intl.NumberFormat("es-BO", { maximumFractionDigits: 2 }).format(value)}`;
+}
+
+export function formatReservationPaymentSummary({
+  guestName, nights, nightlyPrice, totalPrice, currency, guaranteeAmount, guaranteeCurrency, isExtension, isParking, financials,
+}: {
+  guestName: string;
+  nights: number;
+  nightlyPrice: number | null;
+  totalPrice?: number | null;
+  currency: MoneyCurrency;
+  guaranteeAmount?: number | null;
+  guaranteeCurrency: MoneyCurrency;
+  isExtension: boolean;
+  isParking: boolean;
+  financials: ReturnType<typeof segmentChargeStatus>;
+}) {
+  const currencies = ["BOB", "USD"] as const;
+  const paid = currencies.filter((code) => Math.abs(financials.paid[code]) >= 0.005)
+    .map((code) => money(financials.paid[code], code));
+  const pending = currencies.filter((code) => financials.balance[code] <= -0.005)
+    .map((code) => money(-financials.balance[code], code));
+  const charge = isParking ? "Parqueo" : "Hospedaje";
+  const total = totalPrice == null ? "Por confirmar" : money(totalPrice, currency);
+  const equationAmount = new Intl.NumberFormat("es-BO", { useGrouping: false, maximumFractionDigits: 2 });
+  const unit = currency === "BOB" ? "Bs" : "USD";
+  let lodging = total;
+  if (nightlyPrice != null && nights > 0) {
+    const rate = `${equationAmount.format(nightlyPrice)} ${unit} por noche x ${nights} ${nights === 1 ? "noche" : "noches"}`;
+    const matchesTotal = totalPrice != null && Math.abs(nightlyPrice * nights - totalPrice) < 0.005;
+    lodging = matchesTotal ? `${rate} = ${equationAmount.format(totalPrice)} ${unit}` : `${rate} · Total: ${total}`;
+  }
+  const guarantee = isExtension ? "Se mantiene la garantía inicial" : money(guaranteeAmount ?? 0, guaranteeCurrency);
+  const balance = totalPrice == null ? [...pending, "Importe de la reserva por confirmar"].join(" · ")
+    : pending.join(" + ") || money(0, currency);
+  return [
+    `*Resumen de pagos · ${guestName}*`,
+    "",
+    `${charge}: ${lodging}`,
+    `Garantía: ${guarantee}`,
+    `Total pagos realizados: ${paid.join(" + ") || money(0, currency)}`,
+    "",
+    `*Saldo pendiente: ${balance}*`,
+  ].join("\n");
 }
 
 export function splitPropertyName(propertyName: string) {
