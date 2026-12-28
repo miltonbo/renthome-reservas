@@ -365,7 +365,7 @@ export function TopBar({
     }
   };
 
-  // All primary tabs render at every scope so the header stays put.
+  // Primary tabs keep their order regardless of the selected property.
   // Property-required tabs (Calendar, Property) auto-pick the first
   // property when clicked without a selection — see goToTab above.
   // The property selector to the left of the strip is the
@@ -377,8 +377,8 @@ export function TopBar({
     { key: "booking", label: c.tabBooking, show: true },
     { key: "calendar", label: c.tabCalendar, show: true },
     { key: "cleaning", label: c.tabCleaning, show: true },
-    { key: "reports", label: c.tabReports, show: true },
     { key: "damage", label: "Reportes de daños", show: damageAvailable },
+    { key: "reports", label: c.tabReports, show: true },
     { key: "sync", label: c.tabProperty, show: true },
   ];
 
@@ -816,10 +816,10 @@ export function TopBar({
       </div>
 
       {/* Mobile / medium tabs row — visible whenever the centered
-          desktop nav above is hidden. Same labels, horizontally
+          desktop nav above is hidden. Horizontally
           scrollable. justify-start (was justify-center) so the user
           can SEE the leftmost tab as their starting point — centered
-          tabs on a 375px viewport pushed Dashboard / Calendar partway
+          tabs on a 375px viewport pushed the first tab partway
           off the left edge with no visible scroll affordance.
           scrollbar-none keeps the row tidy on browsers that show a
           permanent scrollbar; the fade-on-edge gradient hints at
@@ -828,7 +828,7 @@ export function TopBar({
         className="flex items-center gap-1 overflow-x-auto whitespace-nowrap px-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:px-5 lg:hidden"
         aria-label="Primary mobile"
       >
-        {tabs.filter(tab => tab.show).map(tab => (
+        {tabs.filter(tab => tab.show && tab.key !== "calendar").map(tab => (
           <NavTab
             key={tab.key}
             label={tab.label}

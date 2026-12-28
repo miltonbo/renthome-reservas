@@ -34,6 +34,13 @@ export type DamageReportItem = {
   guestName: string | null; channel: string | null;
   reservationId?: number | null; resolvedAt?: string | null;
   paymentStatus?: keyof typeof damagePaymentOptions; repairStatus?: keyof typeof damageRepairOptions;
+  siteRepairRequestedAt?: string | null;
+  siteRepairCheckoutDate?: string | null;
+  siteRepairAssignee?: string | null;
   resolutionNote?: string | null;
   evidence: Array<{ id: string; kind: "photo" | "video"; status: string; expiresAt: string }>;
 };
+
+export function damageReportHref(reportId: number) {
+  return `/dashboard?view=damage&report=${reportId}`;
+}

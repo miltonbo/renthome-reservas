@@ -1,7 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { ArrowDown, ArrowUp } from "lucide-react";
 import type { CheckoutStay } from "@/lib/renthome-turnover-checkout";
+import { manualOrderKey, pendingCleaningOrder, turnoverOrderKey } from "@/lib/cleaning-agenda-order";
 
 export type CleaningPerson = { id: number; name: string };
 export type ManualCleaning = {
@@ -9,9 +11,9 @@ export type ManualCleaning = {
   propertyId: number;
   property: { name: string };
   date: string;
-  time: string;
   updatedAt: string;
   completedAt: string | null;
+  priority?: number;
   cleaner: CleaningPerson | null;
 };
 export type TurnoverGuest = { channel: string; guestName?: string | null; reservationId?: number | null };
@@ -25,12 +27,39 @@ export type Turnover = {
   occupancy: "checkout-pending" | "staying" | "arrival-pending" | "no-stay" | "owner-use";
   checkoutAt: string | null;
   readyAt: string | null;
+  priority?: number;
   cleaner: CleaningPerson | null;
 };
 export type TurnoverAction = "checkout" | "undo-checkout" | "ready" | "reopen";
 type Board = { today: string; checkoutThrough: string; date: string; rows: Turnover[]; people?: CleaningPerson[]; supervisorSubscribed?: boolean;
-  manualCleanings?: ManualCleaning[]; properties?: CleaningPerson[] };
+  manualCleanings?: ManualCleaning[]; properties?: CleaningPerson[]; priorityOrder?: string[] };
 const endpoint = "/api/renthome-turnovers";
+
+export type CleaningPriorityTarget = { key: string; position: number; total: number; name: string };
+
+export async function updateCleaningPriority(date: string, key: string, neighbor: string, direction: -1 | 1): Promise<{ position: number }> {
+  const response = await fetch(endpoint, {
+    method: "PATCH", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "priority", date, key, neighbor, direction }),
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new Error(body?.error ?? "No se pudo guardar la prioridad.");
+  }
+  return response.json();
+}
+
+export function CleaningPriorityControls({ target, busy, onMove }: {
+  target: CleaningPriorityTarget; busy: boolean; onMove: (item: CleaningPriorityTarget, change: -1 | 1) => void;
+}) {
+  const style = "inline-flex size-11 items-center justify-center rounded-lg border border-[var(--line-2)] hover:bg-[var(--bg-3)] focus-visible:outline-2 disabled:opacity-40";
+  return <div className="flex gap-1" role="group" aria-label={`Prioridad de ${target.name}`}>
+    <button type="button" className={style} aria-label={`Subir prioridad de ${target.name}`} title="Subir prioridad"
+      disabled={busy || target.position <= 1} onClick={() => onMove(target, -1)}><ArrowUp size={17} aria-hidden="true" /></button>
+    <button type="button" className={style} aria-label={`Bajar prioridad de ${target.name}`} title="Bajar prioridad"
+      disabled={busy || target.position >= target.total} onClick={() => onMove(target, 1)}><ArrowDown size={17} aria-hidden="true" /></button>
+  </div>;
+}
 
 export async function updateRentHomeTurnover(propertyId: number, date: string, action: TurnoverAction, stay?: CheckoutStay) {
   const response = await fetch(endpoint, {
@@ -108,54 +137,46 @@ const channels: Record<string, string> = { airbnb: "Airbnb", booking: "Booking.c
 export function turnoverChannelName(channel: string) {
   return channels[channel] || channel || "Canal sin identificar";
 }
-export function arrivalLabel(arrival: NonNullable<Turnover["nextArrival"]>, day: string, includeChannel = true) {
-  const dateLabel = arrival.date.slice(8, 10) + "/" + arrival.date.slice(5, 7);
-  const when = arrival.arrivalAsap ? (arrival.date === day ? "" : dateLabel + " · ") + "Lo más antes posible"
-    : arrival.date === day ? arrival.time : dateLabel + " a las " + arrival.time;
-  return when + (includeChannel ? " · " + turnoverChannelName(arrival.channel) : "") + " · "
-    + arrival.nights + (arrival.nights === 1 ? " noche" : " noches");
-}
-
 export function arrivalOnDate(room: Turnover, date: string) {
   return room.nextArrival?.date === date ? room.nextArrival : null;
 }
 
 const noSameDayArrival = "Sin ingreso ese día";
 
-export function formatTurnoverCopy(date: string, rows: Turnover[], manualCleanings: ManualCleaning[] = []) {
-  const manualLines = manualCleanings.map((item, index) =>
-    (index + 1) + ". *" + item.property.name + "* · " + item.time
-      + (item.completedAt ? " · Realizada" : " · Durante la estadía")
-      + (item.cleaner ? " · " + item.cleaner.name : ""));
+export function formatTurnoverCopy(date: string, rows: Turnover[], manualCleanings: ManualCleaning[] = [], savedOrder?: string[]) {
+  const cleanings = rows.filter((room) => room.scheduled || room.readyAt || (room.checkoutAt && !room.departure));
+  const order = pendingCleaningOrder(cleanings, manualCleanings, savedOrder);
+  const priorities = new Map(order.map((key, index) => [key, index + 1]));
+  const agenda = [...sortCleaningAgenda(cleanings.filter(({ readyAt }) => !readyAt), manualCleanings.filter(({ completedAt }) => !completedAt), order),
+    ...sortCleaningAgenda(cleanings.filter(({ readyAt }) => readyAt), manualCleanings.filter(({ completedAt }) => completedAt))];
   return [
     "*LIMPIEZAS " + date.slice(8, 10) + "/" + date.slice(5, 7) + "*",
-    ...rows.filter((room) => room.scheduled || room.readyAt || (room.checkoutAt && !room.departure)).map((room, index) => {
+    ...agenda.map((item, index) => {
+      if ("manual" in item) {
+        const task = item.manual;
+        return `${index + 1}. *${task.property.name}*: ${task.completedAt ? "Realizada" : `Prioridad ${priorities.get(manualOrderKey(task.id))}`} · Durante la estadía${task.cleaner ? " · " + task.cleaner.name : ""}`;
+      }
+      const room = item.turnover;
       const status = room.readyAt ? "Limpio y listo"
         : !room.scheduled ? "Revisar cambio de reserva"
         : room.checkoutAt ? "Salida confirmada"
-        : room.occupancy === "checkout-pending" ? "Salida prevista " + room.checkOutTime
+        : room.occupancy === "checkout-pending" ? "Salida por confirmar"
         : "Limpieza programada";
       const arrival = arrivalOnDate(room, date);
-      const next = arrival ? "Ingreso " + arrivalLabel(arrival, date) : noSameDayArrival;
+      const next = arrival ? "Ingreso el mismo día · " + turnoverChannelName(arrival.channel) : noSameDayArrival;
       const cleaner = room.cleaner ? (room.readyAt ? " · Realizada por " : " · Asignada a ") + room.cleaner.name : "";
-      return (index + 1) + ". *" + room.name + "*: " + status + " · " + next + cleaner;
+      const priority = priorities.get(turnoverOrderKey(room.id));
+      return (index + 1) + ". *" + room.name + "*: " + status + " · " + next + cleaner + (priority ? " · Prioridad " + priority : "");
     }),
-    ...(manualLines.length ? ["*LIMPIEZAS MANUALES*", ...manualLines] : []),
   ].join("\n\n");
 }
 
-const colors = {
-  red: "border-rose-500/55 bg-rose-500/12",
-  yellow: "border-amber-500/55 bg-amber-400/14",
-  green: "border-emerald-500/55 bg-emerald-500/12",
-};
-export function CleaningPriority({ room, date }: { room: Turnover; date: string }) {
-  const arrival = arrivalOnDate(room, date);
-  const early = arrival?.arrivalAsap;
-  const color = !arrival ? "green" : early || arrival.channel === "airbnb" ? "red" : "yellow";
-  return <span className={"inline-flex rounded-full border px-2.5 py-1 text-xs font-semibold text-[var(--ink)] " + colors[color]}>
-    {early ? "Prioridad por ingreso temprano" : color === "red" ? "Prioridad Airbnb"
-      : color === "yellow" ? "Prioridad por ingreso" : noSameDayArrival}
+export function CleaningPriority({ position, total }: { position: number; total: number }) {
+  const warm = total > 1 ? Math.round(100 * (total - position) / (total - 1)) : 100;
+  const color = `color-mix(in oklab, #e11d48 ${warm}%, #2563eb)`;
+  return <span className="inline-flex rounded-full border px-2.5 py-1 text-xs font-semibold text-[var(--ink)] tabular-nums"
+    style={{ borderColor: color, backgroundColor: `color-mix(in oklab, ${color} 13%, transparent)` }}>
+    Prioridad {position}
   </span>;
 }
 
@@ -163,30 +184,21 @@ export function canClean(row: Turnover) {
   return Boolean(row.scheduled && row.checkoutAt && !row.readyAt);
 }
 
-export function compareNextArrivals(a: Turnover["nextArrival"], b: Turnover["nextArrival"]) {
-  return (a?.date ?? "9999").localeCompare(b?.date ?? "9999")
-    || Number(Boolean(b?.arrivalAsap)) - Number(Boolean(a?.arrivalAsap))
-    || (a?.arrivalAsap && b?.arrivalAsap ? 0 : (a?.time ?? "").localeCompare(b?.time ?? ""));
-}
-
-export function sortCleanings(a: Turnover, b: Turnover, date: string) {
-  const aArrival = arrivalOnDate(a, date);
-  const bArrival = arrivalOnDate(b, date);
-  return Number(canClean(b)) - Number(canClean(a))
-    || compareNextArrivals(aArrival, bArrival)
-    || Number(bArrival?.channel === "airbnb") - Number(aArrival?.channel === "airbnb")
-    || (aArrival ? b.checkOutTime.localeCompare(a.checkOutTime) : a.checkOutTime.localeCompare(b.checkOutTime))
+export function sortCleanings(a: Turnover, b: Turnover) {
+  return (b.readyAt ? 0 : b.priority ?? 0) - (a.readyAt ? 0 : a.priority ?? 0)
+    || Number(canClean(b)) - Number(canClean(a))
     || a.name.localeCompare(b.name, "es");
 }
 
-export function cleaningWindow(row: Turnover, date: string) {
-  const arrival = arrivalOnDate(row, date);
-  if (!arrival || arrival.arrivalAsap) return null;
-  const minutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
-  const window = minutes(arrival.time) - minutes(row.checkOutTime);
-  if (!Number.isFinite(window)) return null;
-  if (window <= 0) return "Sin margen entre la salida y el ingreso previstos";
-  const hours = Math.floor(window / 60);
-  const rest = window % 60;
-  return "Ventana prevista: " + [hours ? hours + " h" : "", rest ? rest + " min" : ""].filter(Boolean).join(" ");
+export type CleaningAgendaItem = { manual: ManualCleaning } | { turnover: Turnover };
+
+export const cleaningAgendaKey = (item: CleaningAgendaItem) => "manual" in item ? manualOrderKey(item.manual.id) : turnoverOrderKey(item.turnover.id);
+
+export function sortCleaningAgenda(turnovers: Turnover[], manual: ManualCleaning[], savedOrder?: string[]): CleaningAgendaItem[] {
+  const rank = new Map(pendingCleaningOrder(turnovers, manual, savedOrder).map((key, index) => [key, index]));
+  const available = (item: CleaningAgendaItem) => "manual" in item || canClean(item.turnover);
+  const name = (item: CleaningAgendaItem) => "manual" in item ? item.manual.property.name : item.turnover.name;
+  const items: CleaningAgendaItem[] = [...manual.map((item) => ({ manual: item })), ...turnovers.map((item) => ({ turnover: item }))];
+  return items.sort((a, b) => (rank.get(cleaningAgendaKey(a)) ?? rank.size) - (rank.get(cleaningAgendaKey(b)) ?? rank.size)
+    || Number(available(b)) - Number(available(a)) || name(a).localeCompare(name(b), "es"));
 }

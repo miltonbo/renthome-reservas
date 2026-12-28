@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { arrivalLabel, arrivalOnDate, CleaningPriority, cleaningWindow, formatTurnoverCopy, sortCleanings, type Turnover } from "./renthome-turnover-data";
+import { arrivalOnDate, CleaningPriority, formatTurnoverCopy, sortCleaningAgenda, sortCleanings, type ManualCleaning, type Turnover } from "./renthome-turnover-data";
 
 const date = "2026-11-30";
 const base: Turnover = { id: 1, name: "QA", scheduled: true, checkOutTime: "11:00",
@@ -18,38 +18,42 @@ it("copies selected-date cleaning status and arrival details, excluding arrivals
   ];
   expect(formatTurnoverCopy(date, rows)).toBe([
     "*LIMPIEZAS 30/11*",
-    "1. *QA 1*: Salida prevista 11:00 · Ingreso 13:00 · Airbnb · 1 noche",
+    "1. *QA 1*: Salida por confirmar · Ingreso el mismo día · Airbnb · Prioridad 1",
     "2. *QA 3*: Limpio y listo · Sin ingreso ese día · Realizada por Ana Prueba",
   ].join("\n\n"));
 });
 
-it("orders actionable rooms first, earlier arrivals next, then Airbnb as a tie breaker", () => {
+it("orders released rooms first at the same priority, independently of scheduled hours and channel", () => {
   const rows = [room(1, "14:00", true, "airbnb"), room(2, "12:00", false), room(3, "13:00", true),
     room(4, null, true), room(5, "14:00", true), room(6, null, false)];
-  expect(rows.sort((a, b) => sortCleanings(a, b, date)).map((item) => item.id)).toEqual([3, 1, 5, 4, 2, 6]);
-  expect(cleaningWindow({ ...room(7, "13:45", false), checkOutTime: "11:30" }, date)).toBe("Ventana prevista: 2 h 15 min");
+  expect(rows.sort(sortCleanings).map((item) => item.id)).toEqual([1, 3, 4, 5, 2, 6]);
 });
 
-it("puts flexible early arrivals first among same-day arrivals without bypassing checkout", () => {
-  const early = (item: Turnover, day = date): Turnover => ({
-    ...item, nextArrival: { ...item.nextArrival!, date: day, arrivalAsap: true },
-  });
-  const todayEarly = early(room(2, "16:00", true, "booking"));
-  const tomorrowEarly = early(room(3, "16:00", true), "2026-12-01");
-  const unconfirmed = early(room(4, "14:00", false));
-  const rows = [room(1, "09:00", true, "airbnb"), todayEarly, tomorrowEarly, unconfirmed, { ...room(5, null, true), checkOutTime: "10:00" }];
-  expect(rows.sort((a, b) => sortCleanings(a, b, date)).map((item) => item.id)).toEqual([2, 1, 5, 3, 4]);
-  expect(arrivalLabel(todayEarly.nextArrival!, date)).toBe("Lo más antes posible · Booking.com · 1 noche");
-  expect(cleaningWindow(todayEarly, date)).toBeNull();
+it("combines both cleaning types in priority order without authorizing an unreleased turnover", () => {
+  const urgent = { ...room(2, null, false), priority: 1 };
+  const manual: ManualCleaning = { id: "scheduled", propertyId: 3, property: { name: "Manual QA" }, date,
+    updatedAt: date, completedAt: null, cleaner: null, priority: -1 };
+  expect(sortCleaningAgenda([room(1, "08:00", true), urgent], [manual])).toEqual([
+    { turnover: urgent }, { turnover: room(1, "08:00", true) }, { manual },
+  ]);
+  const copied = formatTurnoverCopy(date, [room(1, "08:00", true), urgent], [manual]);
+  expect(copied).toContain("1. *QA 2*: Salida por confirmar · Sin ingreso ese día · Prioridad 1");
+  expect(copied).toContain("3. *Manual QA*: Prioridad 3 · Durante la estadía");
+  expect(copied).not.toMatch(/08:00|11:00/);
+  const reordered = ["manual:scheduled", "turnover:2", "turnover:1"];
+  expect(sortCleaningAgenda([room(1, "08:00", true), urgent], [manual], reordered)[0]).toEqual({ manual });
+  expect(formatTurnoverCopy(date, [room(1, "08:00", true), urgent], [manual], reordered)).toContain("1. *Manual QA*: Prioridad 1");
 });
 
-it("shows urgency only for arrivals on the cleaning date", () => {
+it("shows the priority set by administration and only lists arrival information for the same day", () => {
   const airbnb = room(1, "14:00", true, "airbnb");
   const later: Turnover = { ...airbnb, nextArrival: { ...airbnb.nextArrival!, date: "2026-12-23", arrivalAsap: true } };
-  expect(renderToStaticMarkup(CleaningPriority({ room: airbnb, date }))).toContain("Prioridad Airbnb");
-  const badge = renderToStaticMarkup(CleaningPriority({ room: later, date }));
-  expect(badge).toContain("Sin ingreso ese día");
-  expect(badge).not.toContain("Prioridad");
+  const first = renderToStaticMarkup(CleaningPriority({ position: 1, total: 3 }));
+  const last = renderToStaticMarkup(CleaningPriority({ position: 3, total: 3 }));
+  expect(first).toContain("Prioridad 1");
+  expect(first).toContain("#e11d48 100%");
+  expect(last).toContain("Prioridad 3");
+  expect(last).toContain("#e11d48 0%");
   const copied = formatTurnoverCopy(date, [later]);
   expect(copied).toContain("Sin ingreso ese día");
   expect(copied).not.toMatch(/23\/12|Airbnb/);

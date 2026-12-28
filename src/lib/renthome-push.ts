@@ -36,7 +36,7 @@ export async function isRentHomeOperator(userId: number, role: string) {
 
 type PushMessage = { title: string; body: string; path: string; tag: string };
 
-export async function notifyRentHome(audience: "administrators" | "supervisors", message: PushMessage, propertyId?: number) {
+export async function notifyRentHome(audience: "administrators" | "supervisors", message: PushMessage, propertyId?: number, supervisorId?: number) {
   const vapidDetails = pushConfig();
   const ownerId = rentHomeOwner();
   if (!vapidDetails || !ownerId) return;
@@ -45,7 +45,7 @@ export async function notifyRentHome(audience: "administrators" | "supervisors",
     where: { user: {
       suspendedAt: null,
       ...(audience === "supervisors"
-        ? { role: supervisorRole }
+        ? { role: supervisorRole, ...(supervisorId !== undefined && { id: supervisorId }) }
         : {
           role: { in: operatorRoles },
           OR: [{ id: ownerId }, { managedProperties: { some: { property: {

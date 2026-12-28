@@ -9,6 +9,7 @@ import { refreshPricingHistoricalCalibration } from "@/lib/pricing-history-calib
 import { enqueuePricingAutomationRuns } from "@/lib/pricing-automation";
 import { refreshPricingFeedback } from "@/lib/pricing-feedback";
 import { maintainDamageEvidence } from "@/lib/damage-evidence";
+import { sendSiteRepairNotices } from "@/lib/site-repair-notices";
 
 const cron = globalThis as typeof globalThis & { deptosboCalendarCronRunning?: boolean };
 
@@ -37,6 +38,7 @@ export async function GET(request: NextRequest) {
   } finally {
     cron.deptosboCalendarCronRunning = false;
     after(() => maintainDamageEvidence().catch(console.error));
+    after(() => sendSiteRepairNotices().catch(console.error));
   }
 }
 

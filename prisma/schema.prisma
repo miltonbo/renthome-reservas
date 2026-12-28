@@ -28,6 +28,7 @@ model User {
   founderNumber             Int?                    @unique
   founderPricingGrantedAt   DateTime?
   properties                Property[]
+  cleaningAgendaOrders      CleaningAgendaOrder[]
   pushSubscriptions         PushSubscription[]
   cleanerAssignments        CleanerAssignment[]     @relation("CleanerAssignments")
   cleanerProfiles           Cleaner[]               @relation("CleanerProfiles")
@@ -145,6 +146,7 @@ model Property {
   cleanerAssignments         CleanerAssignment[]
   cleaningRecords            CleaningRecord[]
   cleaningTurnovers          CleaningTurnover[]
+  cleaningTurnoverPriorities CleaningTurnoverPriority[]
   manualCleanings            RentHomeManualCleaning[]
   cleaningWorkAssignments    CleaningWorkAssignment[]
   messageTemplates           MessageTemplate[]
@@ -253,12 +255,31 @@ model CleaningWorkAssignment {
   @@index([cleanerId])
 }
 
+model CleaningTurnoverPriority {
+  propertyId Int
+  property   Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  date       String
+  priority   Int
+
+  @@id([propertyId, date])
+}
+
+model CleaningAgendaOrder {
+  ownerId  Int
+  owner    User   @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  date     String
+  keysJson String
+
+  @@id([ownerId, date])
+}
+
 model RentHomeManualCleaning {
   id          String    @id
   propertyId  Int
   property    Property  @relation(fields: [propertyId], references: [id], onDelete: Cascade)
   date        String
   time        String
+  priority    Int      @default(0)
   cleanerId   Int?
   cleaner     Cleaner?  @relation(fields: [cleanerId], references: [id], onDelete: SetNull)
   completedAt DateTime?
@@ -648,6 +669,10 @@ model DamageReport {
   status            String           @default("reported")
   paymentStatus     String           @default("pending")
   repairStatus      String           @default("pending")
+  siteRepairRequestedAt  DateTime?
+  siteRepairCheckoutDate String?
+  siteRepairAssignee     String?
+  siteRepairNotifiedDate String?
   resolutionNote    String?
   resolvedAt        DateTime?
   deletedAt         DateTime?

@@ -11,10 +11,15 @@ const mocks = vi.hoisted(() => ({
   findUnique: vi.fn(),
   deleteMany: vi.fn(),
   resetCleaning: vi.fn(),
+  updateSiteRepairs: vi.fn(),
   savePerson: vi.fn(),
   assignPerson: vi.fn(),
   notify: vi.fn(),
   propertyList: vi.fn(),
+  createPriority: vi.fn(),
+  updatePriority: vi.fn(),
+  findPriority: vi.fn(),
+  listManual: vi.fn(),
 }));
 
 vi.mock("next/server", () => ({ after: (send: () => Promise<void>) => send() }));
@@ -23,7 +28,7 @@ vi.mock("@/lib/renthome", () => ({ rentHomeOwner: () => 1 }));
 vi.mock("@/lib/renthome-turnovers", () => ({ listTurnovers: mocks.listTurnovers }));
 vi.mock("@/lib/renthome-push", () => ({
   supervisorRole: "cleaning_supervisor",
-  isRentHomeOperator: (id: number) => id === 1,
+  isRentHomeOperator: (id: number) => id === 1 || id === 3,
   notifyRentHome: mocks.notify,
   pushConfig: () => true,
 }));
@@ -32,11 +37,13 @@ vi.mock("@/lib/prisma", () => {
     cleaningTurnover: { create: mocks.create, updateMany: mocks.updateMany, upsert: mocks.ensureTurnover,
       findUnique: mocks.findUnique, deleteMany: mocks.deleteMany },
     cleaningRecord: { upsert: mocks.upsert, updateMany: mocks.resetCleaning },
+    damageReport: { updateMany: mocks.updateSiteRepairs },
     cleaner: { upsert: mocks.savePerson, findMany: async () => [] },
     cleaningWorkAssignment: { upsert: mocks.assignPerson },
+    cleaningAgendaOrder: { findUnique: mocks.findPriority, create: mocks.createPriority, updateMany: mocks.updatePriority },
     pushSubscription: { count: async () => 0 },
     property: { findMany: mocks.propertyList },
-    rentHomeManualCleaning: { findMany: async () => [] },
+    rentHomeManualCleaning: { findMany: mocks.listManual },
   };
   return { prisma: { ...db, $transaction: (fn: (tx: typeof db) => unknown) => fn(db) } };
 });
@@ -53,6 +60,12 @@ function assign(name: string) {
   }));
 }
 
+function changePriority(body: object = {}) {
+  return PATCH(new Request("http://localhost/api/renthome-turnovers", {
+    method: "PATCH", body: JSON.stringify({ action: "priority", date: "2026-11-27", key: "turnover:6", neighbor: "turnover:5", direction: -1, ...body }),
+  }));
+}
+
 describe("RentHome cleaning handoff", () => {
   beforeEach(() => {
     vi.resetAllMocks();
@@ -60,11 +73,60 @@ describe("RentHome cleaning handoff", () => {
     vi.setSystemTime(new Date("2026-11-27T19:59:59Z"));
     mocks.notify.mockResolvedValue(undefined);
     mocks.updateMany.mockResolvedValue({ count: 0 });
+    mocks.updateSiteRepairs.mockResolvedValue({ count: 0 });
     mocks.getSession.mockResolvedValue({ userId: 1, role: "user" });
+    mocks.listManual.mockResolvedValue([]);
     mocks.listTurnovers.mockResolvedValue([{ id: 5, name: "Sky Elite 528", scheduled: true, checkoutAt: null, readyAt: null }]);
   });
 
   afterEach(() => vi.useRealTimers());
+
+  const orderedRooms = [
+    { id: 5, name: "Sky Eclipse 1602", scheduled: true, priority: 1, readyAt: null },
+    { id: 6, name: "Sky Luxia 112", scheduled: true, priority: 1, readyAt: null },
+    { id: 7, name: "Sky Elite 528", scheduled: true, priority: 0, readyAt: null },
+  ];
+
+  it("moves a second equally urgent room to first and rejects edits to a completed cleaning", async () => {
+    mocks.listTurnovers.mockResolvedValueOnce(orderedRooms).mockResolvedValueOnce(orderedRooms.filter(({ id }) => id !== 6));
+    const response = await changePriority();
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ position: 1 });
+    expect(mocks.createPriority).toHaveBeenCalledExactlyOnceWith({ data: {
+      ownerId: 1, date: "2026-11-27", keysJson: '["turnover:6","turnover:5","turnover:7"]',
+    } });
+    expect((await changePriority()).status).toBe(409);
+  });
+
+  it("rejects stale and out-of-scope moves and only allows administration to update the order", async () => {
+    mocks.listTurnovers.mockResolvedValue(orderedRooms);
+    mocks.findPriority.mockResolvedValueOnce({ keysJson: '["turnover:6","turnover:5","turnover:7"]' });
+    expect((await changePriority()).status).toBe(409);
+    mocks.getSession.mockResolvedValue({ userId: 3, role: "admin" });
+    mocks.propertyList.mockResolvedValue([{ id: 6 }, { id: 7 }]);
+    expect((await changePriority()).status).toBe(409);
+    mocks.getSession.mockResolvedValue({ userId: 2, role: "cleaning_supervisor" });
+    expect((await changePriority()).status).toBe(403);
+    expect(mocks.createPriority).not.toHaveBeenCalled();
+  });
+
+  it("shares one stored order across both cleaning types and rejects simultaneous writes", async () => {
+    const manual = { id: "c2592efd-c98e-46ee-9a31-1edd5472b874", propertyId: 7, property: { name: "Manual QA" }, completedAt: null };
+    const key = `manual:${manual.id}`;
+    mocks.listManual.mockResolvedValue([manual]);
+    mocks.listTurnovers.mockResolvedValue(orderedRooms.slice(0, 2));
+    const previous = JSON.stringify(["turnover:5", key, "turnover:6"]);
+    const next = JSON.stringify([key, "turnover:5", "turnover:6"]);
+    mocks.findPriority.mockResolvedValue({ keysJson: previous });
+    mocks.updatePriority.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
+    expect((await changePriority({ key })).status).toBe(200);
+    expect(mocks.updatePriority).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ keysJson: previous }), data: { keysJson: next } }));
+    expect((await changePriority({ key })).status).toBe(409);
+    mocks.findPriority.mockResolvedValue({ keysJson: next });
+    mocks.getSession.mockResolvedValue({ userId: 2, role: "cleaning_supervisor" });
+    const response = await GET(new Request("http://localhost/api/renthome-turnovers?date=2026-11-27"));
+    expect((await response.json()).priorityOrder).toEqual([key, "turnover:5", "turnover:6"]);
+  });
 
   it("notifies supervisors once even when a concurrent checkout wins", async () => {
     mocks.create.mockResolvedValueOnce({}).mockRejectedValueOnce({ code: "P2002" });
@@ -73,6 +135,32 @@ describe("RentHome cleaning handoff", () => {
     expect(mocks.notify).toHaveBeenCalledExactlyOnceWith("supervisors", expect.objectContaining({
       title: "Ya se puede iniciar la limpieza de Sky Elite 528", body: "",
     }), 5);
+    expect(mocks.updateSiteRepairs).not.toHaveBeenCalled();
+  });
+
+  it("releases pending repairs at checkout once and puts them back on hold if checkout is undone", async () => {
+    const room = { id: 5, name: "Sky Elite 528", departure: { channel: "direct" }, scheduled: true, checkoutAt: null, readyAt: null };
+    const confirmed = { ...room, checkoutAt: new Date() };
+    mocks.listTurnovers.mockResolvedValueOnce([room]).mockResolvedValue([confirmed]);
+    mocks.create.mockResolvedValue({});
+    mocks.deleteMany.mockResolvedValue({ count: 1 });
+    mocks.updateSiteRepairs.mockResolvedValue({ count: 1 });
+
+    expect((await submit("checkout")).status).toBe(200);
+    expect((await submit("checkout")).status).toBe(200);
+    expect(mocks.updateSiteRepairs).toHaveBeenCalledExactlyOnceWith({
+      where: { propertyId: 5, deletedAt: null, repairStatus: "pending", siteRepairRequestedAt: { lte: new Date() }, siteRepairCheckoutDate: null },
+      data: { siteRepairCheckoutDate: "2026-11-27" },
+    });
+    expect(mocks.notify).toHaveBeenCalledExactlyOnceWith("supervisors", expect.objectContaining({
+      title: "Ya se puede iniciar la limpieza de Sky Elite 528",
+    }), 5);
+
+    expect((await submit("undo-checkout")).status).toBe(200);
+    expect(mocks.updateSiteRepairs).toHaveBeenLastCalledWith({
+      where: expect.objectContaining({ propertyId: 5, siteRepairCheckoutDate: "2026-11-27" }),
+      data: { siteRepairCheckoutDate: null },
+    });
   });
 
   it("dispatches another property-specific notice after a checkout is undone and reconfirmed", async () => {

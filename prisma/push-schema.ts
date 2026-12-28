@@ -49,11 +49,24 @@ CREATE TABLE IF NOT EXISTS "CalendarStaySchedule" (
 );
 CREATE INDEX IF NOT EXISTS "CleaningWorkAssignment_date_idx" ON "CleaningWorkAssignment"("date");
 CREATE INDEX IF NOT EXISTS "CleaningWorkAssignment_cleanerId_idx" ON "CleaningWorkAssignment"("cleanerId");
+CREATE TABLE IF NOT EXISTS "CleaningTurnoverPriority" (
+    "propertyId" INTEGER NOT NULL REFERENCES "Property"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    "date" TEXT NOT NULL,
+    "priority" INTEGER NOT NULL,
+    PRIMARY KEY ("propertyId", "date")
+);
+CREATE TABLE IF NOT EXISTS "CleaningAgendaOrder" (
+    "ownerId" INTEGER NOT NULL REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    "date" TEXT NOT NULL,
+    "keysJson" TEXT NOT NULL,
+    PRIMARY KEY ("ownerId", "date")
+);
 CREATE TABLE IF NOT EXISTS "RentHomeManualCleaning" (
     "id" TEXT NOT NULL PRIMARY KEY,
     "propertyId" INTEGER NOT NULL REFERENCES "Property"("id") ON DELETE CASCADE ON UPDATE CASCADE,
     "date" TEXT NOT NULL,
     "time" TEXT NOT NULL,
+    "priority" INTEGER NOT NULL DEFAULT 0,
     "cleanerId" INTEGER REFERENCES "Cleaner"("id") ON DELETE SET NULL ON UPDATE CASCADE,
     "completedAt" DATETIME,
     "cancelledAt" DATETIME,
@@ -197,6 +210,11 @@ async function main() {
     console.log("OK:", stmt.substring(0, 60) + "...");
   }
 
+  const manualCleaningColumns = await prisma.$queryRawUnsafe<Array<{ name: string }>>('PRAGMA table_info("RentHomeManualCleaning")');
+  if (!manualCleaningColumns.some(({ name }) => name === "priority")) {
+    await prisma.$executeRawUnsafe('ALTER TABLE "RentHomeManualCleaning" ADD COLUMN "priority" INTEGER NOT NULL DEFAULT 0');
+  }
+
   const damageSchema = [
     `CREATE TABLE IF NOT EXISTS "DamageReport" (
       "id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
@@ -223,6 +241,12 @@ async function main() {
     'CREATE INDEX IF NOT EXISTS "DamageEvidence_status_expiresAt_idx" ON "DamageEvidence"("status","expiresAt")',
   ];
   for (const statement of damageSchema) await prisma.$executeRawUnsafe(statement);
+  const damageColumns = await prisma.$queryRawUnsafe<Array<{ name: string }>>('PRAGMA table_info("DamageReport")');
+  for (const [name, type] of [["siteRepairRequestedAt", "DATETIME"], ["siteRepairCheckoutDate", "TEXT"], ["siteRepairAssignee", "TEXT"], ["siteRepairNotifiedDate", "TEXT"]]) {
+    if (!damageColumns.some((column) => column.name === name)) {
+      await prisma.$executeRawUnsafe(`ALTER TABLE "DamageReport" ADD COLUMN "${name}" ${type}`);
+    }
+  }
 
   // Calendar sync tables
   const calendarSchema = `

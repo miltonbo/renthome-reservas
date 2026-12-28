@@ -34,13 +34,13 @@ beforeEach(() => {
 });
 
 it("schedules in the operator's property scope and sends only one notice when retried", async () => {
-  const slot = { propertyId: current.propertyId, date: current.date, time: current.time };
+  const slot = { propertyId: current.propertyId, date: current.date };
   mocks.create.mockResolvedValueOnce(current).mockRejectedValueOnce({ code: "P2002" });
   expect((await submit("schedule", slot)).status).toBe(201);
   expect((await submit("schedule", slot)).status).toBe(200);
   expect(mocks.property.mock.calls[0][0].where).toEqual({ id: 5, userId: 1, isPaused: false, managers: { some: { managerId: 2 } } });
   expect(mocks.notify).toHaveBeenCalledExactlyOnceWith("supervisors", expect.objectContaining({
-    title: "Limpieza manual programada en Depto QA", body: "30/11 a las 12:30",
+    title: "Limpieza manual programada en Depto QA", body: "30/11",
   }), 5);
 });
 
@@ -48,7 +48,7 @@ it("reschedules without changing the assignment and rejects stale cancellation",
   const next = { date: "2026-12-01", time: "09:15", updatedAt: current.updatedAt.toISOString() };
   expect((await submit("reschedule", next)).status).toBe(200);
   expect(mocks.update).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-    data: { date: next.date, time: next.time },
+    data: { date: next.date },
   }));
   expect((await submit("cancel", { updatedAt: "2026-11-29T12:00:00.000Z" })).status).toBe(409);
   expect(mocks.update).toHaveBeenCalledTimes(1);

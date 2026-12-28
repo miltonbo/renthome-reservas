@@ -8,13 +8,13 @@ type Stay = { start: string; end: string; platform: string; extension: boolean; 
   arrival?: string | null; departure?: string | null; arrivalAsap?: boolean; guestName?: string };
 
 export async function listTurnovers(ownerId: number, date: string, administratorId?: number, options: {
-  includeGuests?: boolean; propertyId?: number; checkoutStay?: CheckoutStay;
+  includeGuests?: boolean; propertyId?: number; propertyIds?: number[]; checkoutStay?: CheckoutStay;
 } = {}) {
   const day = new Date(date + "T00:00:00Z");
   const properties = await prisma.property.findMany({
     where: {
       userId: ownerId, isPaused: false, financialModel: { not: "parking" },
-      ...(options.propertyId !== undefined && { id: options.propertyId }),
+      id: options.propertyId ?? (options.propertyIds && { in: options.propertyIds }),
       ...(administratorId !== undefined && {
         OR: [{ userId: administratorId }, { managers: { some: { managerId: administratorId } } }],
       }),
@@ -33,6 +33,7 @@ export async function listTurnovers(ownerId: number, date: string, administrator
       },
       calendarStaySchedules: { select: { platform: true, uid: true, arrival: true, departure: true, arrivalAsap: true } },
       cleaningTurnovers: { where: { date }, select: { checkoutAt: true, readyAt: true } },
+      cleaningTurnoverPriorities: { where: { date }, select: { priority: true } },
       cleaningWorkAssignments: { where: { date }, select: { cleaner: { select: { id: true, name: true } } } },
       dateOverrides: {
         where: { OR: [{ type: "closed" }, { type: "cleaning", date }] },
@@ -117,6 +118,7 @@ export async function listTurnovers(ownerId: number, date: string, administrator
         channel: next.platform.toLowerCase(), nights: reservationNights(next.start, arrivalEnd), ...guestDetails(next) } : null,
       checkoutAt: turnover?.checkoutAt ?? null,
       readyAt: turnover?.readyAt ?? null,
+      priority: property.cleaningTurnoverPriorities?.[0]?.priority ?? 0,
       cleaner: property.cleaningWorkAssignments[0]?.cleaner ?? null,
     }];
   });

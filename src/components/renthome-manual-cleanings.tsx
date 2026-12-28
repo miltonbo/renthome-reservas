@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Clock3 } from "lucide-react";
 import { CleaningPersonPicker } from "@/components/cleaning-person-picker";
-import type { CleaningPerson, ManualCleaning } from "@/components/renthome-turnover-data";
+import { CleaningPriority, CleaningPriorityControls, type CleaningPerson, type CleaningPriorityTarget, type ManualCleaning } from "@/components/renthome-turnover-data";
 
 const control = "min-h-11 min-w-0 rounded-lg border border-[var(--line-2)] bg-[var(--bg)] px-2.5 text-sm";
 const button = "inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-3 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-60";
@@ -53,7 +53,7 @@ export function ManualCleaningDialog({ editor, date, today, properties, onClose,
     try {
       const saved = await saveManualCleaning({
         action: item ? "reschedule" : "schedule", id: editor.id, updatedAt: item?.updatedAt,
-        propertyId: item?.propertyId ?? Number(form.get("propertyId")), date: form.get("date"), time: form.get("time"),
+        propertyId: item?.propertyId ?? Number(form.get("propertyId")), date: form.get("date"),
       });
       dialog.current?.close();
       onSaved(saved.date, item ? "Limpieza reprogramada." : "Limpieza programada.");
@@ -78,14 +78,9 @@ export function ManualCleaningDialog({ editor, date, today, properties, onClose,
             {properties.map((property) => <option key={property.id} value={property.id}>{property.name}</option>)}
           </select>
         </label>}
-        <div className="grid grid-cols-2 gap-2">
-          <label className="grid min-w-0 gap-1 text-sm font-medium">Fecha acordada
+          <label className="grid min-w-0 gap-1 text-sm font-medium">Fecha de limpieza
             <input name="date" type="date" min={today} defaultValue={item?.date ?? (date >= today ? date : today)} className={control} required />
           </label>
-          <label className="grid min-w-0 gap-1 text-sm font-medium">Hora acordada
-            <input name="time" type="time" defaultValue={item?.time} className={control} required />
-          </label>
-        </div>
       </fieldset>
       {error && <p role="alert" className="text-sm font-medium text-red-700 dark:text-red-300">{error}</p>}
       <div className="flex flex-wrap justify-end gap-2">
@@ -96,17 +91,20 @@ export function ManualCleaningDialog({ editor, date, today, properties, onClose,
   </dialog>;
 }
 
-export function RentHomeManualCleanings({ date, today, items, people, administrator, ready, refresh, onReschedule }: {
+export function RentHomeManualCleaningRow({ date, today, item, people, administrator, ready, refresh, onReschedule, priorityTarget, priorityBusy, onPriority }: {
   date: string;
   today: string;
-  items: ManualCleaning[];
+  item: ManualCleaning;
   people: CleaningPerson[];
   administrator: boolean;
   ready: boolean;
   refresh: () => Promise<void>;
   onReschedule: (item: ManualCleaning) => void;
+  priorityTarget?: CleaningPriorityTarget;
+  priorityBusy: boolean;
+  onPriority: (item: CleaningPriorityTarget, change: -1 | 1) => void;
 }) {
-  const [cancelId, setCancelId] = useState<string>();
+  const [confirmCancel, setConfirmCancel] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -118,7 +116,7 @@ export function RentHomeManualCleanings({ date, today, items, people, administra
     setMessage("");
     try {
       await saveManualCleaning(body);
-      setCancelId(undefined);
+      setConfirmCancel(false);
       await refresh();
       setMessage(success);
     } catch (err) {
@@ -128,30 +126,22 @@ export function RentHomeManualCleanings({ date, today, items, people, administra
     }
   }
 
-  const feedback = <>
-    {error && <p role="alert" className="text-sm font-medium text-red-700 dark:text-red-300">{error}</p>}
-    {message && <p role="status" className="text-sm text-[var(--ink-2)]">{message}</p>}
-  </>;
-  if (!items.length) return feedback;
-
-  return <section aria-labelledby="manual-cleanings-heading" className="space-y-2 border-t border-[var(--line-2)] pt-4">
-    <h3 id="manual-cleanings-heading" className="text-base font-semibold">Limpiezas solicitadas por huéspedes</h3>
-    {feedback}
-    <ul className="divide-y divide-[var(--line-2)]">
-      {items.map((item) => <li key={item.id} className="space-y-2 py-3">
+  return <li className="space-y-2 py-4">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
             <p className="font-semibold">{item.property.name}</p>
             <p className="mt-1 inline-flex items-center gap-1.5 text-sm tabular-nums text-[var(--ink-2)]">
-              <Clock3 size={15} aria-hidden="true" /> <time dateTime={item.time}>{item.time}</time> · {ready ? "Realizada" : "Durante la estadía"}
+              <Clock3 size={15} aria-hidden="true" /> {ready ? "Realizada" : "Limpieza durante la estadía"}
             </p>
+            {priorityTarget && <div><CleaningPriority position={priorityTarget.position} total={priorityTarget.total} /></div>}
           </div>
           {administrator && !ready && <div className="flex flex-wrap gap-1.5">
-            <button type="button" className={secondary} disabled={busy} aria-haspopup="dialog" onClick={() => {
-              onReschedule(item); setCancelId(undefined); setError(""); setMessage("");
+            {priorityTarget && <CleaningPriorityControls target={priorityTarget} busy={busy || priorityBusy} onMove={onPriority} />}
+            <button type="button" className={secondary} disabled={busy || priorityBusy} aria-haspopup="dialog" onClick={() => {
+              onReschedule(item); setConfirmCancel(false); setError(""); setMessage("");
             }}>Reprogramar</button>
-            <button type="button" className={secondary} disabled={busy} onClick={() => {
-              setCancelId(item.id); setError(""); setMessage("");
+            <button type="button" className={secondary} disabled={busy || priorityBusy} onClick={() => {
+              setConfirmCancel(true); setError(""); setMessage("");
             }}>Cancelar limpieza</button>
           </div>}
           {!administrator && date <= today && <button type="button" className={ready ? secondary : primary} disabled={busy}
@@ -165,15 +155,15 @@ export function RentHomeManualCleanings({ date, today, items, people, administra
         </p>}
         {!administrator && <CleaningPersonPicker manualId={item.id} room={{ id: item.propertyId, cleaner: item.cleaner, readyAt: item.completedAt }}
           date={item.date} people={people} refresh={refresh} />}
-        {cancelId === item.id && <div className="space-y-2 rounded-lg border border-red-500/40 p-3">
-          <p className="text-sm">¿Cancelar la limpieza de {item.property.name} a las {item.time}?</p>
+        {confirmCancel && <div className="space-y-2 rounded-lg border border-red-500/40 p-3">
+          <p className="text-sm">¿Cancelar la limpieza de {item.property.name}?</p>
           <div className="flex flex-wrap gap-2">
-            <button type="button" className={destructive} disabled={busy}
+            <button type="button" className={destructive} disabled={busy || priorityBusy}
               onClick={() => void save({ action: "cancel", id: item.id, updatedAt: item.updatedAt }, "Limpieza cancelada.")}>Confirmar cancelación</button>
-            <button type="button" className={secondary} disabled={busy} onClick={() => setCancelId(undefined)}>Mantener limpieza</button>
+            <button type="button" className={secondary} disabled={busy} onClick={() => setConfirmCancel(false)}>Mantener limpieza</button>
           </div>
         </div>}
-      </li>)}
-    </ul>
-  </section>;
+        {error && <p role="alert" className="text-sm font-medium text-red-700 dark:text-red-300">{error}</p>}
+        {message && <p role="status" className="text-sm text-[var(--ink-2)]">{message}</p>}
+      </li>;
 }

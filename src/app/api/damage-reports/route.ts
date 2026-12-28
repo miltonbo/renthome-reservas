@@ -5,6 +5,7 @@ import { getRentHomeCleaningContext, validCleaningDate } from "@/lib/renthome-cl
 import { damageProperties, damageReports, findDamageStay, type DamageContext } from "@/lib/damage-access";
 import { damagePaymentOptions, damageRepairOptions, maxDamageUploadBytes } from "@/lib/damage-report";
 import { InvalidEvidence, maintainDamageEvidence, prepareDamageEvidence, removeEvidenceFiles, validEvidenceId } from "@/lib/damage-evidence";
+import { siteRepairDepartures } from "@/lib/site-repair-notices";
 
 const denied = () => Response.json({ error: "Acceso restringido." }, { status: 403 });
 const errorResponse = (error: string, status = 400) => Response.json({ error }, { status });
@@ -36,7 +37,8 @@ export async function GET(request: Request) {
         id: true, propertyId: true, property: { select: { name: true } },
         authorId: true, incidentDate: true, description: true, status: true,
         guestName: true, channel: true, createdAt: true, updatedAt: true,
-        ...(!ctx.supervisor && { reservationId: true, paymentStatus: true, repairStatus: true, resolutionNote: true, resolvedAt: true }),
+        siteRepairRequestedAt: true, siteRepairCheckoutDate: true, siteRepairAssignee: true, repairStatus: true,
+        ...(!ctx.supervisor && { reservationId: true, paymentStatus: true, resolutionNote: true, resolvedAt: true }),
         evidence: {
           where: { removedAt: null, expiresAt: { gt: new Date() } },
           select: { id: true, kind: true, status: true, expiresAt: true },
@@ -44,8 +46,12 @@ export async function GET(request: Request) {
       },
     }),
   ]);
+  const today = boliviaDateString();
+  const pendingRepairs = reports.filter((report) => report.repairStatus === "pending" && report.siteRepairRequestedAt && !report.siteRepairCheckoutDate);
+  const departures = await siteRepairDepartures(ctx.ownerId, today, pendingRepairs.map((report) => report.propertyId));
   return Response.json({
-    today: boliviaDateString(), properties,
+    today, properties,
+    siteRepairReminderIds: pendingRepairs.filter((report) => departures.has(report.propertyId)).map((report) => report.id),
     reports: reports.map(({ authorId, ...report }) => ({ ...report, canEdit: !ctx.supervisor || authorId === ctx.user.userId })),
   }, { headers: noStore });
 }
@@ -85,7 +91,12 @@ async function saveReport(request: Request, ctx: DamageContext, id?: number) {
   try {
     prepared = await prepareDamageEvidence(files);
     const reportId = await prisma.$transaction(async (db) => {
-      const data = { propertyId, incidentDate, description, ...stay };
+      const data = {
+        propertyId, incidentDate, description, ...stay,
+        ...(current?.siteRepairRequestedAt && current.repairStatus === "pending" && current.propertyId !== propertyId && {
+          siteRepairRequestedAt: new Date(), siteRepairCheckoutDate: null, siteRepairAssignee: null, siteRepairNotifiedDate: null,
+        }),
+      };
       if (!current) return (await db.damageReport.create({
         data: { ...data, authorId: ctx.user.userId, evidence: { create: prepared } }, select: { id: true },
       })).id;
@@ -126,16 +137,33 @@ export async function PATCH(request: Request) {
   const body = await request.json().catch(() => null);
   const paymentStatus = body?.paymentStatus;
   const repairStatus = body?.repairStatus;
+  const siteRepair = body?.siteRepair;
+  const assignee = body?.siteRepairAssignee;
+  if ((siteRepair !== undefined && typeof siteRepair !== "boolean")
+    || (assignee !== undefined && (typeof assignee !== "string" || assignee.trim().length > 120))) {
+    return errorResponse("Revisa el responsable de la reparación en sitio.");
+  }
   const resolutionNote = typeof body?.resolutionNote === "string" ? body.resolutionNote.trim() : "";
   if (!Object.hasOwn(damagePaymentOptions, paymentStatus) || !Object.hasOwn(damageRepairOptions, repairStatus) || resolutionNote.length > 2000) {
     return errorResponse("Revisa el estado de pago, la reparación y la nota.");
   }
-  const current = await prisma.damageReport.findFirst({ where: { id, ...damageReports(ctx) }, select: { id: true, resolvedAt: true, updatedAt: true } });
+  const current = await prisma.damageReport.findFirst({
+    where: { id, ...damageReports(ctx) },
+    select: { resolvedAt: true, updatedAt: true, siteRepairRequestedAt: true, siteRepairAssignee: true },
+  });
   if (!current) return errorResponse("Reporte no encontrado.", 404);
   const resolved = paymentStatus !== "pending" && repairStatus !== "pending";
   const result = await prisma.damageReport.updateMany({
     where: { id, updatedAt: current.updatedAt, deletedAt: null },
-    data: { paymentStatus, repairStatus, resolutionNote: resolutionNote || null, status: resolved ? "resolved" : "in_progress", resolvedAt: resolved ? current.resolvedAt ?? new Date() : null },
+    data: {
+      paymentStatus, repairStatus, resolutionNote: resolutionNote || null,
+      status: resolved ? "resolved" : "in_progress", resolvedAt: resolved ? current.resolvedAt ?? new Date() : null,
+      ...(siteRepair === false && { siteRepairRequestedAt: null, siteRepairCheckoutDate: null, siteRepairAssignee: null, siteRepairNotifiedDate: null }),
+      ...(siteRepair === true && {
+        siteRepairRequestedAt: current.siteRepairRequestedAt ?? new Date(),
+        siteRepairAssignee: assignee === undefined ? current.siteRepairAssignee : assignee.trim() || null,
+      }),
+    },
   });
   return result.count ? Response.json({ id }) : errorResponse("El reporte cambió. Intenta de nuevo.", 409);
 }

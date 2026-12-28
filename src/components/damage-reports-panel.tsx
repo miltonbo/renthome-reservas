@@ -5,11 +5,11 @@ import { AlertTriangle, Camera, Plus, X } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
-  damageAge, damagePaymentOptions, damageRepairOptions, damageStatuses, maxDamageUploadBytes, type DamageReportItem,
+  damageAge, damagePaymentOptions, damageRepairOptions, damageReportHref, damageStatuses, maxDamageUploadBytes, type DamageReportItem,
 } from "@/lib/damage-report";
 
 type PropertyOption = { id: number; name: string };
-type ReportData = { today: string; properties: PropertyOption[]; reports: DamageReportItem[] };
+type ReportData = { today: string; properties: PropertyOption[]; reports: DamageReportItem[]; siteRepairReminderIds: number[] };
 const inputStyle = "min-h-11 w-full rounded-lg border border-[var(--line-2)] bg-[var(--bg-2)] px-3 py-2";
 const control = `${inputStyle} text-sm`;
 const action = "inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-[var(--brand-navy)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50";
@@ -38,6 +38,7 @@ export function DamageReportsPanel({ administrator, visible = true, onAccess }: 
   administrator: boolean; visible?: boolean; onAccess?: (allowed: boolean) => void;
 }) {
   const searchParams = useSearchParams();
+  const reportId = visible ? searchParams.get("report") : null;
   const [data, setData] = useState<ReportData | null>(null);
   const [error, setError] = useState("");
   const [filter, setFilter] = useState("all");
@@ -82,7 +83,8 @@ export function DamageReportsPanel({ administrator, visible = true, onAccess }: 
     .map((report) => ({ report, days: damageAge(report.incidentDate, data.today) })) : [];
   const overdue = unresolved.filter(({ days }) => days >= 1);
   const red = overdue.some(({ days }) => days >= 3);
-  const filtered = reports.filter((item) => filter === "all" || item.status === filter);
+  const reminders = reports.filter((report) => data?.siteRepairReminderIds.includes(report.id));
+  const filtered = reports.filter((item) => reportId ? String(item.id) === reportId : filter === "all" || item.status === filter);
 
   const deleteReport = async () => {
     if (!remove) return;
@@ -96,11 +98,18 @@ export function DamageReportsPanel({ administrator, visible = true, onAccess }: 
   };
 
   return <>
-    {overdue.length > 0 && <DamageAlertBanner key={searchParams.toString()} count={overdue.length} red={red} showLink={!visible} />}
+    {!reportId && reminders.length > 0 && <ul className="mb-3 space-y-2" role="status">
+      {reminders.map((report) => <li key={report.id} className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 text-sm">
+        <strong>Hoy sale un huésped de {report.property.name}.</strong>{" "}
+        Coordina la reparación del <Link href={damageReportHref(report.id)} className="font-semibold underline underline-offset-2">daño reportado</Link>.
+      </li>)}
+    </ul>}
+    {!reportId && overdue.length > 0 && <DamageAlertBanner key={searchParams.toString()} count={overdue.length} red={red} showLink={!visible} />}
     {visible && <section className="mx-auto max-w-5xl space-y-4 pb-6">
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] pb-4">
         <div><h1 className="text-xl font-semibold">Reportes de daños</h1><p className="mt-1 text-sm text-[var(--ink-3)]">Daños e incidentes detectados en los departamentos.</p></div>
-        <button type="button" className={action} disabled={!data?.properties.length} onClick={() => setEditing("new")}><Plus size={17} aria-hidden /> Nuevo reporte</button>
+        {reportId ? <Link href="/dashboard?view=damage" className={secondary}>Ver todos los reportes</Link>
+          : <button type="button" className={action} disabled={!data?.properties.length} onClick={() => setEditing("new")}><Plus size={17} aria-hidden /> Nuevo reporte</button>}
       </header>
       {error && <p role="alert" className="rounded-lg border border-red-400 bg-red-500/10 p-3 text-sm">{error}</p>}
       {editing && data && <ReportForm key={editing === "new" ? "new" : editing.id} report={editing === "new" ? undefined : editing} data={data} onClose={() => setEditing(null)} onSaved={async () => { setEditing(null); await refresh(); }} />}
@@ -108,17 +117,24 @@ export function DamageReportsPanel({ administrator, visible = true, onAccess }: 
         <p className="text-sm">¿Eliminar este reporte y sus evidencias?</p>
         <div className="mt-3 flex gap-2"><button type="button" className={secondary} disabled={deleting} onClick={() => setRemove(null)}>Cancelar</button><button type="button" className="rounded-lg bg-red-700 px-4 text-sm font-semibold text-white disabled:opacity-50" disabled={deleting} onClick={deleteReport}>Eliminar reporte</button></div>
       </div>}
-      {data && <label className="flex w-fit items-center gap-2 text-sm">Estado<select className={control} value={filter} onChange={(event) => setFilter(event.target.value)}>
+      {data && !reportId && <label className="flex w-fit items-center gap-2 text-sm">Estado<select className={control} value={filter} onChange={(event) => setFilter(event.target.value)}>
         <option value="all">Todos</option>{Object.entries(damageStatuses).map(([key, text]) => <option key={key} value={key}>{text}</option>)}
       </select></label>}
       {!data && !error && <p className="text-sm text-[var(--ink-3)]">Cargando reportes…</p>}
-      {data && !filtered.length && <p className="rounded-lg border border-[var(--line)] p-4 text-sm text-[var(--ink-3)]">No hay reportes para este estado.</p>}
+      {data && !filtered.length && <p className="rounded-lg border border-[var(--line)] p-4 text-sm text-[var(--ink-3)]">{reportId ? "El reporte no está disponible." : "No hay reportes para este estado."}</p>}
       {filtered.map((report) => <article key={report.id} className="space-y-3 rounded-xl border border-[var(--line)] bg-[var(--bg-2)] p-4">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div><h2 className="font-semibold">{report.property.name}</h2><p className="text-xs text-[var(--ink-3)]">{dateLabel(report.incidentDate)}{stayLabel(report.guestName, report.channel) ? ` · ${stayLabel(report.guestName, report.channel)}` : ""}</p></div>
           <span className={`rounded-full px-2 py-1 text-xs font-semibold ${statusColor[report.status]}`}>{damageStatuses[report.status]}</span>
         </div>
         <p className="whitespace-pre-wrap break-words text-[15px] leading-5">{report.description}</p>
+        {report.siteRepairRequestedAt && <div className={`rounded-lg p-3 text-sm ${report.repairStatus === "pending" && report.siteRepairCheckoutDate ? statusColor.reported : statusColor.in_progress}`}>
+          <p className="font-semibold">Reparación en sitio</p>
+          {report.repairStatus === "pending" && <p>{report.siteRepairCheckoutDate
+            ? `Salida confirmada · ${dateLabel(report.siteRepairCheckoutDate)} · Revisa la próxima entrada antes de enviar al personal.`
+            : "Pendiente de confirmar la salida del huésped."}</p>}
+          <p>{report.siteRepairAssignee ? `Responsable: ${report.siteRepairAssignee}` : "Personal por asignar"}</p>
+        </div>}
         <Evidence report={report} />
         {administrator && <details className="rounded-lg border border-[var(--line)] p-3">
           <summary className="cursor-pointer text-sm font-semibold">Pago y reparación</summary>
@@ -242,6 +258,8 @@ function ResolutionForm({ report, onSaved }: { report: DamageReportItem; onSaved
   const [payment, setPayment] = useState(report.paymentStatus || "pending");
   const [repair, setRepair] = useState(report.repairStatus || "pending");
   const [note, setNote] = useState(report.resolutionNote || "");
+  const [siteRepair, setSiteRepair] = useState(Boolean(report.siteRepairRequestedAt));
+  const [assignee, setAssignee] = useState(report.siteRepairAssignee || "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const complete = payment !== "pending" && repair !== "pending";
@@ -252,7 +270,10 @@ function ResolutionForm({ report, onSaved }: { report: DamageReportItem; onSaved
     try {
       await requestDamage(`/api/damage-reports?id=${report.id}`, {
         method: "PATCH", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ paymentStatus: payment, repairStatus: repair, resolutionNote: note }),
+        body: JSON.stringify({
+          paymentStatus: payment, repairStatus: repair, resolutionNote: note,
+          ...(repair === "pending" && { siteRepair, siteRepairAssignee: assignee }),
+        }),
       });
       await onSaved();
     } catch (failure) { setError((failure as Error).message); }
@@ -267,6 +288,15 @@ function ResolutionForm({ report, onSaved }: { report: DamageReportItem; onSaved
         {Object.entries(damageRepairOptions).map(([key, text]) => <option key={key} value={key}>{text}</option>)}
       </select></label>
     </div>
+    {repair === "pending" && <div className="space-y-2 rounded-lg border border-[var(--line)] p-3">
+      <label className="flex min-h-10 cursor-pointer items-center gap-2 text-sm font-medium">
+        <input type="checkbox" checked={siteRepair} onChange={(event) => setSiteRepair(event.target.checked)} />
+        Reparación en sitio · Avisar el día de la salida programada
+      </label>
+      {siteRepair && <label className={labelClass}>Técnico o responsable (opcional)
+        <input className={control} maxLength={120} value={assignee} onChange={(event) => setAssignee(event.target.value)} />
+      </label>}
+    </div>}
     <label className={labelClass}>Nota de resolución (opcional)<textarea className={control} rows={2} maxLength={2000} value={note} onChange={(event) => setNote(event.target.value)} /></label>
     {error && <p role="alert" className="text-sm text-red-600 dark:text-red-300">{error}</p>}
     <button type="submit" disabled={busy} className={action}>{busy ? "Guardando…" : complete ? "Marcar resuelto" : "Guardar avance"}</button>

@@ -1,13 +1,14 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { CalendarPlus, ChevronLeft, ChevronRight, CircleCheck, Clock3, Copy, DoorOpen, ListChecks, LogOut } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { RentHomePushControl } from "@/components/renthome-push-control";
 import { CleaningPersonPicker } from "@/components/cleaning-person-picker";
-import { ManualCleaningDialog, RentHomeManualCleanings, type ManualCleaningEditor } from "@/components/renthome-manual-cleanings";
-import { arrivalLabel, arrivalOnDate, canClean, CleaningPriority, cleaningWindow, compareNextArrivals, formatTurnoverCopy, sortCleanings, turnoverChannelName, useRentHomeTurnovers, type Turnover, type TurnoverGuest } from "@/components/renthome-turnover-data";
+import { ManualCleaningDialog, RentHomeManualCleaningRow, type ManualCleaningEditor } from "@/components/renthome-manual-cleanings";
+import { arrivalOnDate, canClean, cleaningAgendaKey, CleaningPriority, CleaningPriorityControls, formatTurnoverCopy, sortCleaningAgenda, turnoverChannelName, updateCleaningPriority, useRentHomeTurnovers, type CleaningPriorityTarget, type Turnover, type TurnoverGuest } from "@/components/renthome-turnover-data";
+import { pendingCleaningOrder } from "@/lib/cleaning-agenda-order";
 import { canConfirmTurnoverCheckout } from "@/lib/renthome-turnover-checkout";
 import { stayChannelColors } from "@/lib/channel-colors";
 
@@ -58,7 +59,7 @@ function GuestMovement({ label, guest, propertyId, detail }: { label: string; gu
 function departureLabel(row: Turnover) {
   return row.checkoutAt ? "Salida confirmada a las " + clock.format(new Date(row.checkoutAt))
     : row.readyAt ? "Limpieza terminada"
-    : "Salida prevista " + row.checkOutTime + " · por confirmar";
+    : "Salida por confirmar";
 }
 
 export function RentHomeTurnoverBoard({ administrator = false, fallback }: { administrator?: boolean; fallback?: ReactNode }) {
@@ -71,21 +72,26 @@ export function RentHomeTurnoverBoard({ administrator = false, fallback }: { adm
   const [readyDetails, setReadyDetails] = useState<string | null>(null);
   const [manualEditor, setManualEditor] = useState<ManualCleaningEditor>();
   const [manualFeedback, setManualFeedback] = useState<{ date: string; message: string }>();
+  const priorityRequest = useRef(false);
+  const [priorityBusy, setPriorityBusy] = useState(false);
+  const [priorityFeedback, setPriorityFeedback] = useState<{ date: string; message: string; error?: boolean }>();
   const { current, denied, error, status, saving, refresh, mark } = useRentHomeTurnovers(date);
   const selectedDate = date || current?.date || "";
-  const cleanings = current?.rows.filter((room) => room.scheduled || room.readyAt || (room.checkoutAt && !room.departure))
-    .sort((a, b) => sortCleanings(a, b, current.date)) ?? [];
+  const cleanings = current?.rows.filter((room) => room.scheduled || room.readyAt || (room.checkoutAt && !room.departure)) ?? [];
   const pending = cleanings.filter((room) => !room.readyAt);
   const ready = cleanings.filter((room) => room.readyAt);
   const manualCleanings = current?.manualCleanings ?? [];
   const manualPending = manualCleanings.filter((item) => !item.completedAt);
   const manualReady = manualCleanings.filter((item) => item.completedAt);
+  const order = pendingCleaningOrder(pending, manualPending, current?.priorityOrder);
+  const priorityByKey = new Map(order.map((key, index) => [key, index + 1]));
+  const agenda = view === "ready" ? sortCleaningAgenda(ready, manualReady) : sortCleaningAgenda(pending, manualPending, order);
   const cleaningCount = cleanings.length + manualCleanings.length;
   const departures = administrator ? current?.rows.filter((room) => room.departure)
     .sort((a, b) => Number(Boolean(a.checkoutAt || a.readyAt)) - Number(Boolean(b.checkoutAt || b.readyAt))
-      || a.checkOutTime.localeCompare(b.checkOutTime) || a.name.localeCompare(b.name, "es")) ?? [] : [];
+      || a.name.localeCompare(b.name, "es")) ?? [] : [];
   const arrivals = current?.rows.filter((room) => room.nextArrival?.date === current.date)
-    .sort((a, b) => compareNextArrivals(a.nextArrival, b.nextArrival) || a.name.localeCompare(b.name, "es")) ?? [];
+    .sort((a, b) => a.name.localeCompare(b.name, "es")) ?? [];
   const tabs = [
     { id: "cleaning", label: "Limpiezas", icon: ListChecks, count: pending.length + manualPending.length, selected: "border-[var(--ink)] bg-[var(--ink)] text-[var(--bg)]" },
     { id: "ready", label: "Listos", icon: CircleCheck, count: ready.length + manualReady.length, selected: "border-emerald-500/60 bg-emerald-500/15 text-[var(--ink)]" },
@@ -96,7 +102,7 @@ export function RentHomeTurnoverBoard({ administrator = false, fallback }: { adm
   function checkoutButton(row: Turnover) {
     if (!administrator || !current || current.date > current.checkoutThrough || row.readyAt
       || (!row.checkoutAt && (!canConfirmTurnoverCheckout(row) || (current.date > current.today && !row.departure)))) return null;
-    return <button type="button" disabled={saving !== null} className={row.checkoutAt ? borderButton : primaryButton}
+    return <button type="button" disabled={saving !== null || priorityBusy} className={row.checkoutAt ? borderButton : primaryButton}
       onClick={() => void mark(row, row.checkoutAt ? "undo-checkout" : "checkout")}>
       {saving === row.id ? "Guardando…" : row.checkoutAt ? "Desmarcar salida"
         : row.departure || row.occupancy === "checkout-pending" ? "Confirmar salida" : "Liberar para limpieza"}
@@ -121,6 +127,25 @@ export function RentHomeTurnoverBoard({ administrator = false, fallback }: { adm
       void refresh();
     }
   }
+  async function movePriority(target: CleaningPriorityTarget, change: -1 | 1) {
+    if (!administrator || !current || priorityRequest.current) return;
+    const neighbor = order[target.position - 1 + change];
+    if (!neighbor) return;
+    priorityRequest.current = true;
+    setPriorityBusy(true);
+    setPriorityFeedback(undefined);
+    try {
+      const { position } = await updateCleaningPriority(current.date, target.key, neighbor, change);
+      await refresh();
+      setPriorityFeedback({ date: current.date, message: `${target.name} quedó en prioridad ${position}.` });
+    } catch (error) {
+      await refresh();
+      setPriorityFeedback({ date: current.date, error: true, message: error instanceof Error ? error.message : "No se pudo guardar la prioridad." });
+    } finally {
+      priorityRequest.current = false;
+      setPriorityBusy(false);
+    }
+  }
   function moveDay(days: number) {
     if (!selectedDate) return;
     const target = moveDate(selectedDate, days);
@@ -136,7 +161,7 @@ export function RentHomeTurnoverBoard({ administrator = false, fallback }: { adm
   async function copyCleanings() {
     if (!current || !cleaningCount) return;
     try {
-      await navigator.clipboard.writeText(formatTurnoverCopy(current.date, cleanings, manualCleanings));
+      await navigator.clipboard.writeText(formatTurnoverCopy(current.date, cleanings, manualCleanings, order));
       setCopy({ date: current.date, error: false });
     } catch {
       setCopy({ date: current.date, error: true });
@@ -189,6 +214,7 @@ export function RentHomeTurnoverBoard({ administrator = false, fallback }: { adm
     {error && <div role="alert" className="text-sm"><p>{error}</p><button type="button" className={borderButton} onClick={() => void refresh()}>Reintentar</button></div>}
     {status && saving === null && <p role="status" className="text-sm text-[var(--ink-2)]">{status}</p>}
     {manualFeedback?.date === current?.date && manualFeedback && <p role="status" className="text-sm text-[var(--ink-2)]">{manualFeedback.message}</p>}
+    {priorityFeedback?.date === current?.date && priorityFeedback && <p role={priorityFeedback.error ? "alert" : "status"} className="text-sm text-[var(--ink-2)]">{priorityFeedback.message}</p>}
     {!current && !denied && !error && <p role="status">Cargando agenda…</p>}
     {current && <>
       {manualEditor && <ManualCleaningDialog key={manualEditor.id} editor={manualEditor} date={current.date}
@@ -206,17 +232,22 @@ export function RentHomeTurnoverBoard({ administrator = false, fallback }: { adm
           <h2 id="turnover-cleaning-heading" className="mb-2 text-lg font-semibold">
             {view === "ready" ? "Departamentos limpios y listos" : datedHeading("Limpiezas", current.date, current.today)}
           </h2>
-          <RentHomeManualCleanings
-            key={current.date + view} date={current.date} today={current.today}
-            items={view === "ready" ? manualReady : manualPending} people={current.people ?? []}
-            administrator={administrator} ready={view === "ready"} refresh={refresh}
-            onReschedule={(item) => { setManualFeedback(undefined); setManualEditor({ id: item.id, item }); }} />
-          {view === "cleaning" && <h3 className="mb-2 mt-5 text-base font-semibold">Limpiezas del calendario</h3>}
-          {(view === "ready" ? ready : pending).length === 0 && <p className="border-t border-[var(--line-2)] pt-4 text-sm text-[var(--ink-2)]">
-            {view === "ready" ? "Todavía no hay departamentos listos para recibir ingresos." : "No hay limpiezas pendientes del calendario para esta fecha."}
+          {administrator && view === "cleaning" && order.length > 1 && <p className="mb-3 text-sm text-[var(--ink-2)]">Usa las flechas para cambiar el orden de limpieza.</p>}
+          {agenda.length === 0 && <p className="border-t border-[var(--line-2)] pt-4 text-sm text-[var(--ink-2)]">
+            {view === "ready" ? "Todavía no hay limpiezas realizadas para esta fecha." : "No hay limpiezas pendientes para esta fecha."}
           </p>}
           <ul className="divide-y divide-[var(--line-2)] border-t border-[var(--line-2)]">
-            {(view === "ready" ? ready : pending).map((row) => {
+            {agenda.map((entry) => {
+              const key = cleaningAgendaKey(entry);
+              const position = view === "cleaning" ? priorityByKey.get(key) : undefined;
+              const priorityTarget = position === undefined ? undefined : { key, position, total: order.length,
+                name: "manual" in entry ? `${entry.manual.property.name} (durante la estadía)` : entry.turnover.name };
+              if ("manual" in entry) return <RentHomeManualCleaningRow key={entry.manual.id + view}
+                item={entry.manual} date={current.date} today={current.today} people={current.people ?? []}
+                administrator={administrator} ready={view === "ready"} refresh={refresh}
+                priorityTarget={priorityTarget} priorityBusy={priorityBusy} onPriority={(target, change) => void movePriority(target, change)}
+                onReschedule={(item) => { setManualFeedback(undefined); setManualEditor({ id: item.id, item }); }} />;
+              const row = entry.turnover;
               const rowKey = current.date + "-" + row.id;
               const detailsOpen = readyDetails === rowKey;
               const arrival = arrivalOnDate(row, current.date);
@@ -229,25 +260,28 @@ export function RentHomeTurnoverBoard({ administrator = false, fallback }: { adm
                     {canClean(row) ? <CircleCheck size={14} aria-hidden="true" /> : <Clock3 size={14} aria-hidden="true" />}
                     {!row.scheduled ? "Revisar reserva" : canClean(row) ? "Ya se puede limpiar" : row.occupancy === "checkout-pending" ? "En espera de salida" : "Por liberar"}
                   </span>}
-                  <CleaningPriority room={row} date={current.date} />
+                  {priorityTarget && <CleaningPriority position={priorityTarget.position} total={priorityTarget.total} />}
                 </div>
                 {administrator && row.departure ? <GuestMovement label="Sale" guest={row.departure} propertyId={row.id}
                   detail={departureLabel(row)} /> : <p className="text-sm tabular-nums text-[var(--ink-2)]">
                   {row.readyAt ? "Listo a las " + clock.format(new Date(row.readyAt))
                     : row.checkoutAt ? "Salió a las " + clock.format(new Date(row.checkoutAt))
-                    : row.occupancy === "checkout-pending" ? "Salida prevista " + row.checkOutTime + " · por confirmar"
+                    : row.occupancy === "checkout-pending" ? "Salida por confirmar"
                     : "Limpieza pendiente de autorización"}
                   {!row.scheduled && !row.readyAt ? " · Revisar cambio de reserva" : ""}
                 </p>}
-                {arrival && (administrator ? <GuestMovement label="Ingreso" guest={arrival} propertyId={row.id}
-                  detail={arrivalLabel(arrival, current.date, false)} />
-                  : <p className="text-sm text-[var(--ink-2)]">Ingreso {arrivalLabel(arrival, current.date)}</p>)}
-                {view === "cleaning" && cleaningWindow(row, current.date) && <p className="text-sm font-medium">{cleaningWindow(row, current.date)}</p>}
+                {arrival && (administrator ? <GuestMovement label="Ingreso el mismo día" guest={arrival} propertyId={row.id}
+                  detail={`${arrival.nights} ${arrival.nights === 1 ? "noche" : "noches"}`} />
+                  : <p className="text-sm text-[var(--ink-2)]">Ingreso el mismo día · {turnoverChannelName(arrival.channel)}</p>)}
                 {administrator && row.cleaner && <p className="text-sm text-[var(--ink-2)]">
                   <strong>{row.readyAt ? "Realizada por" : "Asignada a"}</strong> {row.cleaner.name}
                 </p>}
               </div>
-              {checkoutButton(row)}
+              {administrator && priorityTarget ? <div className="flex flex-wrap items-center gap-2">
+                <CleaningPriorityControls target={priorityTarget} busy={priorityBusy || saving !== null}
+                  onMove={(target, change) => void movePriority(target, change)} />
+                {checkoutButton(row)}
+              </div> : checkoutButton(row)}
               {administrator && row.readyAt && <>
                 <button type="button" className={button + " gap-2 border border-emerald-500/55 bg-emerald-500/12 hover:bg-emerald-500/20"}
                   aria-label={"Ver confirmación de limpieza de " + row.name} aria-expanded={detailsOpen} aria-controls={"ready-details-" + rowKey}
@@ -288,8 +322,8 @@ export function RentHomeTurnoverBoard({ administrator = false, fallback }: { adm
                     <GuestName guest={arrival} propertyId={row.id} /></>}
                 </h3>
                 <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm tabular-nums text-[var(--ink-2)]">
-                  <span>{arrivalLabel(arrival, current.date, !administrator)}</span>
-                  {administrator && <GuestChannel channel={arrival.channel} />}
+                  <span>{arrival.nights} {arrival.nights === 1 ? "noche" : "noches"}</span>
+                  <GuestChannel channel={arrival.channel} />
                   {administrator && !arrival.guestName && <span>Huésped sin registrar</span>}
                 </div>
                 {status && <p className="text-sm text-[var(--ink-2)]">{status}</p>}
