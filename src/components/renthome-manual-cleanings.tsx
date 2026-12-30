@@ -53,7 +53,7 @@ export function ManualCleaningDialog({ editor, date, today, properties, onClose,
     try {
       const saved = await saveManualCleaning({
         action: item ? "reschedule" : "schedule", id: editor.id, updatedAt: item?.updatedAt,
-        propertyId: item?.propertyId ?? Number(form.get("propertyId")), date: form.get("date"),
+        propertyId: item?.propertyId ?? Number(form.get("propertyId")), date: form.get("date"), time: form.get("time"),
       });
       dialog.current?.close();
       onSaved(saved.date, item ? "Limpieza reprogramada." : "Limpieza programada.");
@@ -80,6 +80,9 @@ export function ManualCleaningDialog({ editor, date, today, properties, onClose,
         </label>}
           <label className="grid min-w-0 gap-1 text-sm font-medium">Fecha de limpieza
             <input name="date" type="date" min={today} defaultValue={item?.date ?? (date >= today ? date : today)} className={control} required />
+          </label>
+          <label className="grid min-w-0 gap-1 text-sm font-medium">Hora programada
+            <input name="time" type="time" defaultValue={item?.time ?? ""} className={control} required />
           </label>
       </fieldset>
       {error && <p role="alert" className="text-sm font-medium text-red-700 dark:text-red-300">{error}</p>}
@@ -133,6 +136,9 @@ export function RentHomeManualCleaningRow({ date, today, item, people, administr
             <p className="mt-1 inline-flex items-center gap-1.5 text-sm tabular-nums text-[var(--ink-2)]">
               <Clock3 size={15} aria-hidden="true" /> {ready ? "Realizada" : "Limpieza durante la estadía"}
             </p>
+            <p className="text-sm tabular-nums text-[var(--ink-2)]">{item.time
+              ? <>Hora programada <time dateTime={item.time} className="font-semibold">{item.time}</time></>
+              : "Sin hora programada"}</p>
             {priorityTarget && <div><CleaningPriority position={priorityTarget.position} total={priorityTarget.total} /></div>}
           </div>
           {administrator && !ready && <div className="flex flex-wrap gap-1.5">

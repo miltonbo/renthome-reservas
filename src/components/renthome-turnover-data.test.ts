@@ -31,14 +31,14 @@ it("orders released rooms first at the same priority, independently of scheduled
 
 it("combines both cleaning types in priority order without authorizing an unreleased turnover", () => {
   const urgent = { ...room(2, null, false), priority: 1 };
-  const manual: ManualCleaning = { id: "scheduled", propertyId: 3, property: { name: "Manual QA" }, date,
+  const manual: ManualCleaning = { id: "scheduled", propertyId: 3, property: { name: "Manual QA" }, date, time: "10:30",
     updatedAt: date, completedAt: null, cleaner: null, priority: -1 };
   expect(sortCleaningAgenda([room(1, "08:00", true), urgent], [manual])).toEqual([
     { turnover: urgent }, { turnover: room(1, "08:00", true) }, { manual },
   ]);
   const copied = formatTurnoverCopy(date, [room(1, "08:00", true), urgent], [manual]);
   expect(copied).toContain("1. *QA 2*: Salida por confirmar · Sin ingreso ese día · Prioridad 1");
-  expect(copied).toContain("3. *Manual QA*: Prioridad 3 · Durante la estadía");
+  expect(copied).toContain("3. *Manual QA*: Prioridad 3 · Durante la estadía · Hora programada 10:30");
   expect(copied).not.toMatch(/08:00|11:00/);
   const reordered = ["manual:scheduled", "turnover:2", "turnover:1"];
   expect(sortCleaningAgenda([room(1, "08:00", true), urgent], [manual], reordered)[0]).toEqual({ manual });

@@ -11,6 +11,7 @@ export type ManualCleaning = {
   propertyId: number;
   property: { name: string };
   date: string;
+  time: string;
   updatedAt: string;
   completedAt: string | null;
   priority?: number;
@@ -154,7 +155,8 @@ export function formatTurnoverCopy(date: string, rows: Turnover[], manualCleanin
     ...agenda.map((item, index) => {
       if ("manual" in item) {
         const task = item.manual;
-        return `${index + 1}. *${task.property.name}*: ${task.completedAt ? "Realizada" : `Prioridad ${priorities.get(manualOrderKey(task.id))}`} · Durante la estadía${task.cleaner ? " · " + task.cleaner.name : ""}`;
+        const time = task.time ? " · Hora programada " + task.time : "";
+        return `${index + 1}. *${task.property.name}*: ${task.completedAt ? "Realizada" : `Prioridad ${priorities.get(manualOrderKey(task.id))}`} · Durante la estadía${time}${task.cleaner ? " · " + task.cleaner.name : ""}`;
       }
       const room = item.turnover;
       const status = room.readyAt ? "Limpio y listo"

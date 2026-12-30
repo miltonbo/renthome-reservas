@@ -47,7 +47,7 @@ export async function GET(request: Request) {
     }) : undefined,
     prisma.rentHomeManualCleaning.findMany({
       where: { property: propertyScope, date, cancelledAt: null },
-      select: { id: true, propertyId: true, date: true, priority: true, updatedAt: true, completedAt: true,
+      select: { id: true, propertyId: true, date: true, time: true, priority: true, updatedAt: true, completedAt: true,
         property: { select: { name: true } }, cleaner: { select: { id: true, name: true } } },
       orderBy: [{ property: { name: "asc" } }, { id: "asc" }],
     }),
